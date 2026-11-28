@@ -27,6 +27,8 @@ node training/export-notion.js . training/data/inbox.jsonl
 training/venv/bin/python -I training/prep.py training/data/inbox.jsonl training/data
 training/venv/bin/python -I training/baseline.py training/data
 training/venv/bin/python -I training/cv.py training/data HuggingFaceTB/SmolLM2-135M-Instruct 6
+# Compare two versions of the same notes (e.g. before/after a cleanup), same folds:
+# training/venv/bin/python -I training/cv_compare.py new.jsonl old.jsonl HuggingFaceTB/SmolLM2-135M-Instruct 6 7 11
 
 # 4. Train on everything and convert to GGUF Q8_0
 training/venv/bin/python -I training/train.py training/data HuggingFaceTB/SmolLM2-135M-Instruct training/ckpt-final 6 --all
@@ -47,7 +49,27 @@ Q4_0 runs faster on the Echo but wrecks this model: on the same prompt, the PC's
 model gives `admin` 99.8% and the Echo's Q4_0 63%, and held-out accuracy fell from 74% to 62%.
 Q8_0 matches full precision to three decimals.
 
-## Results (2026-11-27, 193 notes, spelling corrected in Notion first)
+## Results
+
+### 2026-11-28: 194 notes, Original Text rewritten by an LLM in Notion
+
+The LLM rewrite shortened every note to a one-line action (median 71 characters, was 101) and
+left the labels alone. Paired 5-fold cross-validation on the same notes and folds, two seeds
+(`cv_compare.py`), 135M model:
+
+| Trained on | Tested on cleaned text | Tested on raw text (as typed) |
+|---|---|---|
+| raw text | 69.2% | 68.1% |
+| LLM-cleaned text | 67.4% | 65.3% |
+
+The cleaned text did not help: it is 2-3 points worse, within the noise of 39-note folds but
+consistently so. Short rewrites remove the cues that separated the categories (a note about a
+person often became "Review X with Ketaki", indistinguishable from an admin task), and real
+Slack captures are not LLM-rewritten, so a model trained on cleaned text sees a different style
+in production. The deployed model is still trained on the cleaned data (as requested); the
+previous model is kept on the Echo as `secondbrain-135m-q8_0.prev.gguf` to switch back.
+
+### 2026-11-27: 193 notes, spelling corrected in Notion
 
 | | Accuracy |
 |---|---|
