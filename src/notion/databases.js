@@ -116,7 +116,7 @@ const createInboxLogEntry = async ({
     properties['Notion Record ID'] = { rich_text: rt(notionRecordId) };
   }
   if (confidence !== undefined) {
-    properties['Confidence'] = { number: confidence };
+    properties['Confidence'] = { number: Math.round(confidence * 100) / 100 };
   }
   if (status) {
     properties['Status'] = { select: { name: status } };
