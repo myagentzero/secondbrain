@@ -2,6 +2,8 @@ const { getApp } = require('./client');
 const { categorizeMessage, reclassifyMessage } = require('../claude/categorize');
 const { correctCapture } = require('../text/cleanup');
 const { parseDueDate } = require('../text/dates');
+const { createChannelFilter } = require('./channel');
+const { isHelpCommand, HELP_TEXT } = require('./help');
 const {
   createInboxLogEntry,
   createPeopleEntry,
@@ -132,11 +134,18 @@ const fileToDestination = async (destination, data) => {
 
 const setupHandlers = () => {
   const app = getApp();
+  const channelFilter = createChannelFilter(app.client);
 
-  // Handle new messages in #secondbrain channel
+  // Resolve the channel now so a bad name shows up at startup (retried on the next message)
+  channelFilter.resolve().catch(error => console.error('Could not resolve the Slack channel yet:', error.message));
+
+  // Handle new messages, but only in the configured channel (slack.secondbrainChannel)
   app.message(async ({ message, say }) => {
     // Skip bot messages
     if (message.bot_id) return;
+
+    // Ignore every other channel and DM the bot happens to be in
+    if (!(await channelFilter.allows(message.channel))) return;
 
     // Skip edits, deletions, joins, etc.; only plain user messages (and file shares) are captures
     if (message.subtype && message.subtype !== 'file_share') return;
@@ -149,6 +158,12 @@ const setupHandlers = () => {
       if (words.length === 1) {
         await handleCorrection(message, say);
       }
+      return;
+    }
+
+    // "help" lists the commands and is never captured
+    if (isHelpCommand(text)) {
+      await say({ text: HELP_TEXT, thread_ts: message.ts });
       return;
     }
 

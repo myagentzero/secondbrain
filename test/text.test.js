@@ -1,5 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert');
+// The spelling tests assume the full 80k dictionary. Ignore this machine's credentials.json,
+// whose spelling.maxWords may be lowered (as on the Echo), so results don't depend on it.
+require('../src/config').loadConfig = () => ({});
+
 const { cleanupText, stripFiller, correctSpelling } = require('../src/text/cleanup');
 const { parseDueDate, removeDatePhrase } = require('../src/text/dates');
 
