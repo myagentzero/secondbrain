@@ -22,8 +22,10 @@ const extractResponseText = (response) => {
   return text;
 };
 
-const categorizeMessage = async (text) => {
-  const prompt = buildCategorizationPrompt(text);
+// `due` is the date parsed from the message (src/text/dates.js), or null. It goes into the
+// prompt, and is used when the model returns no due date of its own.
+const categorizeMessage = async (text, due = null) => {
+  const prompt = buildCategorizationPrompt(text, undefined, due);
 
   const response = await createMessage({
     model: getModel('categorize'),
@@ -32,8 +34,12 @@ const categorizeMessage = async (text) => {
   });
 
   const aiResponse = extractResponseText(response);
-  return parseCategorizationResponse(aiResponse);
+  return withParsedDueDate(parseCategorizationResponse(aiResponse), due);
 };
+
+// Fill in the parsed due date when the model left it out. Only admin records have a Due Date.
+const withParsedDueDate = (result, due) =>
+  due?.date && !result.dueDate && result.destination === 'admin' ? { ...result, dueDate: due.date } : result;
 
 const parseCategorizationResponse = (response) => {
   // Remove markdown code blocks if present
@@ -66,8 +72,8 @@ const parseCategorizationResponse = (response) => {
   }
 };
 
-const reclassifyMessage = async (text, newCategory, currentStatus) => {
-  const prompt = buildReclassificationPrompt(text, newCategory, currentStatus);
+const reclassifyMessage = async (text, newCategory, currentStatus, due = null) => {
+  const prompt = buildReclassificationPrompt(text, newCategory, currentStatus, undefined, due);
 
   const response = await createMessage({
     model: getModel('categorize'),
@@ -76,7 +82,7 @@ const reclassifyMessage = async (text, newCategory, currentStatus) => {
   });
 
   const aiResponse = extractResponseText(response);
-  return parseCategorizationResponse(aiResponse);
+  return withParsedDueDate(parseCategorizationResponse(aiResponse), due);
 };
 
 const generateDailyDigestStructured = async (context, existingTasks = [], completedTasks = []) => {
@@ -182,6 +188,7 @@ const matchCompletedTasksToInbox = async (completedTasks, inboxItems) => {
 };
 
 module.exports = {
+  withParsedDueDate,
   categorizeMessage,
   reclassifyMessage,
   generateDailyDigestStructured,

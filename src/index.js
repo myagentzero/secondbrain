@@ -2,6 +2,7 @@ const { startApp } = require('./slack/client');
 const { setupHandlers } = require('./slack/handlers');
 const { startScheduler } = require('./scheduler');
 const { authorize } = require('./calendar/events');
+const { warmUp: warmUpSpelling } = require('./text/cleanup');
 
 const main = async () => {
   console.log('Starting Second Brain...');
@@ -17,6 +18,15 @@ const main = async () => {
   // Start Slack bot
   await startApp();
   console.log('Slack bot started');
+
+  // Load the spelling dictionary before captures arrive (a second or two on a Pi)
+  try {
+    const started = Date.now();
+    warmUpSpelling();
+    console.log(`Spelling dictionary loaded in ${Date.now() - started}ms`);
+  } catch (error) {
+    console.warn('Spelling dictionary failed to load (captures are saved as typed):', error.message);
+  }
 
   // Setup message handlers
   setupHandlers();

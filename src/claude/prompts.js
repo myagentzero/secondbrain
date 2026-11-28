@@ -29,6 +29,7 @@ const userVars = (userName) => {
 const STATUS_RULES = `- Status: every new record starts as "Backlog". A record only becomes "Active" later, when the daily digest adds it to the Google Task list, so never output "Active". Use "Blocked" or "Done" only when the message clearly says so; people may also be "Needs Review".
 - "next_action" must be specific and executable. Bad: "Work on website". Good: "Email Sarah to confirm deadline".
 - Resolve relative dates ("tomorrow", "Friday") against today's date and format as YYYY-MM-DD. "due_date" must be a future date; otherwise null.
+- <due_date> below, when present, was parsed from the message by a date parser. Use it as "due_date" unless the message clearly means a different day (e.g. the parsed phrase is a meeting date, not the deadline).
 - Use [] for tags when none clearly apply.`;
 
 // Record schemas shared by categorization and reclassification. "confidence"
@@ -42,7 +43,7 @@ const CATEGORIZATION_PROMPT = `Categorize the captured message below and extract
 <message>
 {{INPUT}}
 </message>
-
+{{DUE_DATE}}
 Today is {{TODAY}} ({{DAY_OF_WEEK}}).
 
 # Categories
@@ -72,7 +73,7 @@ const RECLASSIFICATION_PROMPT = `Extract structured data from the text below for
 <text>
 {{TEXT}}
 </text>
-
+{{DUE_DATE}}
 Status: {{STATUS}} (use this exact value for "status")
 Today is {{TODAY}} ({{DAY_OF_WEEK}}).
 
@@ -172,19 +173,24 @@ Return only a JSON object with no markdown:
 
 const titleList = (tasks) => tasks.map(t => `- ${t.title}`).join('\n');
 
-const buildCategorizationPrompt = (text, now) => {
+// The parsed due date as a prompt block, or '' when none was found
+const dueDateBlock = (due) =>
+  due?.date ? `\n<due_date phrase="${String(due.matched || '').replace(/"/g, "'")}">${due.date}</due_date>\n` : '';
+
+const buildCategorizationPrompt = (text, now, due = null) => {
   const { date, dayOfWeek } = getDateContext(now);
-  return render(CATEGORIZATION_PROMPT, { INPUT: text, TODAY: date, DAY_OF_WEEK: dayOfWeek });
+  return render(CATEGORIZATION_PROMPT, { INPUT: text, TODAY: date, DAY_OF_WEEK: dayOfWeek, DUE_DATE: dueDateBlock(due) });
 };
 
-const buildReclassificationPrompt = (text, category, status, now) => {
+const buildReclassificationPrompt = (text, category, status, now, due = null) => {
   const { date, dayOfWeek } = getDateContext(now);
   return render(RECLASSIFICATION_PROMPT, {
     CATEGORY: category,
     TEXT: text,
     STATUS: status || 'Backlog',
     TODAY: date,
-    DAY_OF_WEEK: dayOfWeek
+    DAY_OF_WEEK: dayOfWeek,
+    DUE_DATE: dueDateBlock(due)
   });
 };
 

@@ -92,3 +92,24 @@ test('new records default to Backlog and only the digest activates them', () => 
   assert.ok(p.buildReclassificationPrompt('x', 'admin').includes('Status: Backlog'));
   assert.ok(buildDailyDigestPrompt('ctx').includes('sourceId'));
 });
+
+test('the parsed due date is passed to the categorization and reclassification prompts', () => {
+  const now = new Date('2026-08-01T10:00:00-07:00');
+  const due = { date: '2026-09-04', matched: '09/04/2026' };
+  const out = p.buildCategorizationPrompt('Submit AWS budget before 09/04/2026', now, due);
+  assert.ok(out.includes('<due_date phrase="09/04/2026">2026-09-04</due_date>'));
+  assert.ok(out.includes('parsed from the message by a date parser'));
+  assert.ok(p.buildReclassificationPrompt('x', 'admin', 'Backlog', now, due).includes('2026-09-04</due_date>'));
+  // No date: no block, and no placeholder left behind
+  const none = p.buildCategorizationPrompt('Book a desk', now);
+  assert.ok(!none.includes('<due_date phrase=') && !none.includes('{{DUE_DATE}}'));
+});
+
+test('a parsed due date fills in an admin record the model left undated, and nothing else', () => {
+  const { withParsedDueDate } = require('../src/claude/categorize');
+  const due = { date: '2026-09-04' };
+  assert.strictEqual(withParsedDueDate({ destination: 'admin', dueDate: null }, due).dueDate, '2026-09-04');
+  assert.strictEqual(withParsedDueDate({ destination: 'admin', dueDate: '2026-09-01' }, due).dueDate, '2026-09-01');
+  assert.strictEqual(withParsedDueDate({ destination: 'projects', dueDate: null }, due).dueDate, null);
+  assert.strictEqual(withParsedDueDate({ destination: 'admin', dueDate: null }, null).dueDate, null);
+});

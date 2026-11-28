@@ -1,5 +1,7 @@
 const { getApp } = require('./client');
 const { categorizeMessage, reclassifyMessage } = require('../claude/categorize');
+const { correctCapture } = require('../text/cleanup');
+const { parseDueDate } = require('../text/dates');
 const {
   createInboxLogEntry,
   createPeopleEntry,
@@ -16,6 +18,17 @@ const {
 } = require('../notion/databases');
 
 const CONFIDENCE_THRESHOLD = 0.6;
+
+// Text fixes are best-effort: if one throws, log it and carry on with the fallback, so a
+// correction bug can never lose a capture
+const safely = (fn, fallback) => {
+  try {
+    return fn();
+  } catch (error) {
+    console.error('Capture text processing failed, using the text as typed:', error.message);
+    return fallback;
+  }
+};
 const PROCESSING_REACTION = 'hourglass_flowing_sand';
 const DONE_REACTION = 'checkered_flag';
 const BLOCKED_REACTION = 'no_entry';
@@ -139,20 +152,25 @@ const setupHandlers = () => {
       return;
     }
 
-    console.log(`Processing message: ${text.substring(0, 50)}...`);
-
     await addReaction(app, message.channel, message.ts, PROCESSING_REACTION);
 
     try {
+      // Fix spelling and capitalisation first: the corrected text is what is classified and what
+      // the Inbox Log keeps as Original Text. Then parse a due date from it for the prompt.
+      const captured = safely(() => correctCapture(text), text) || text;
+      const due = safely(() => parseDueDate(captured), null);
+      if (captured !== text) console.log(`Corrected capture: ${JSON.stringify(text)} -> ${JSON.stringify(captured)}`);
+      console.log(`Processing message: ${captured.substring(0, 50)}...${due ? ` (due ${due.date} from "${due.matched}")` : ''}`);
+
       // Categorize with Claude
-      const result = await categorizeMessage(text);
+      const result = await categorizeMessage(captured, due);
       console.log(`Categorized as ${result.destination} with confidence ${result.confidence}`);
 
       // Handle low confidence
       if (result.confidence < CONFIDENCE_THRESHOLD || result.destination === 'needs_review') {
         // Create inbox log entry for needs review
         await createInboxLogEntry({
-          originalText: text,
+          originalText: captured,
           destination: 'needs_review',
           destinationName: result.destination,
           confidence: result.confidence,
@@ -173,7 +191,7 @@ const setupHandlers = () => {
 
       // Create inbox log entry
       await createInboxLogEntry({
-        originalText: text,
+        originalText: captured,
         destination: result.destination,
         destinationName: result.name,
         destinationUrl: destEntry ? destEntry.url : null,
@@ -253,7 +271,7 @@ const handleCorrection = async (message, say) => {
       const resolvedStatus = currentStatus === 'Needs Review' ? 'Backlog' : null;
 
       // Get new classification from Claude
-      const reclassified = await reclassifyMessage(originalText, parsed.newDestination, resolvedStatus || currentStatus || 'Backlog');
+      const reclassified = await reclassifyMessage(originalText, parsed.newDestination, resolvedStatus || currentStatus || 'Backlog', safely(() => parseDueDate(originalText), null));
 
       // Create new entry in destination database
       const { destEntry, updatedExisting, reopened, status: filedStatus } =

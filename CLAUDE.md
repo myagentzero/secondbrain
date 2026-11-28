@@ -53,6 +53,11 @@ src/
 │   └── client.js         # LLM abstraction (LiteLLM + Anthropic fallback)
 ├── claude/
 │   └── categorize.js     # Categorization logic and digest prompts
+├── text/
+│   ├── cleanup.js        # Spelling (SymSpell, 80k dictionary) + capitalisation for captures
+│   ├── dates.js          # Natural-language due dates (chrono-node)
+│   └── dictionary/       # SymSpell frequency dictionary (en-80k, MIT)
+├── time.js               # Locale-independent Phoenix date helpers
 ├── calendar/
 │   ├── events.js         # Google Calendar event creation
 │   ├── sync.js           # Calendar sync from Outlook/shared calendars
@@ -72,6 +77,8 @@ src/
 
 **src/slack/handlers.js** - Message handlers for:
 - Capturing messages from `#secondbrain` channel
+- Correcting each capture first (`correctCapture`: Slack entities decoded, typos fixed, sentence/day/month/"I" capitalised; wording and filler kept). The corrected text is both what Claude classifies and the Inbox Log's Original Text
+- Parsing a due date from the corrected text with chrono-node (`parseDueDate`) and passing it to the prompt as `<due_date phrase="...">YYYY-MM-DD</due_date>`; if Claude returns no due date for an admin record, the parsed one is used
 - Categorizing with Claude AI (people/projects/admin, confidence > 0.6)
 - A capture classified as people whose name already exists updates that People record (merges context/follow-ups/tags; a Done person reopens to Backlog with context and follow-ups replaced) instead of creating a duplicate; the Inbox Log still gets a new row with the new Slack Thread TS
 - "fix:" replies for re-categorization
@@ -142,5 +149,8 @@ New captures start as **Backlog** (Inbox Log, People, Projects, Admin). A record
 - LLM client falls back to Anthropic SDK if primary provider fails
 - All scheduled tasks use America/Phoenix timezone
 - Confidence threshold for categorization is 0.6 (60%)
+- Spelling never learns from captures (a word misspelled the same way twice is still wrong); work vocabulary is the hand-curated `PROTECTED_WORDS` in `src/text/cleanup.js`. Capitalised words are only corrected to a protected term, so names are never "fixed"
+- The spelling index is built at startup (~125 MB RAM for 80k words); `spelling.maxWords` in credentials.json (e.g. 40000) trades accuracy for memory on a small Pi
+- Text fixes are best-effort: if correction or date parsing throws, the capture is saved as typed
 - Events synced with COLOR_ID = 8 for visual identification
 - Weekly orphan cleanup ensures referential integrity: records are archived if not linked from Inbox Log
