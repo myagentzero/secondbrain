@@ -13,7 +13,6 @@ const { createDailyTasks, listTasks, listCompletedTasks } = require('../tasks/ta
 const { getApp } = require('../slack/client');
 const { getSlackConfig } = require('../config');
 const { checkKeyExpiration } = require('../llm/client');
-const { memoryStore } = require('./memory');
 const { prop, section, fields } = require('./format');
 
 // One admin task: name plus ID, status, due date and notes when present
@@ -151,15 +150,6 @@ const runDailyDigest = async () => {
       icon_emoji: ':date:'
     });
     console.log('Posted to Slack');
-
-    // Store digest in agentzero memory
-    try {
-      const today = new Date().toISOString().split('T')[0].replace(/-/g, '_');
-      await memoryStore(`secondbrain_daily_digest_${today}`, slackText, 'daily');
-      console.log('Stored digest in agentzero memory');
-    } catch (memError) {
-      console.error('Failed to store in agentzero memory:', memError.message);
-    }
 
     // Create Google Tasks for Top 3 Actions
     try {

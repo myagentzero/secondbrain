@@ -69,7 +69,6 @@ src/
     ├── weekly.js         # Weekly digest logic
     ├── weeklyStats.js    # Rolling 5-week stats store + trend formatting
     ├── format.js         # Shared helpers for building LLM context sections
-    ├── memory.js         # agentzero memory store wrapper
     └── maintenance.js    # Cleanup and maintenance tasks
 ```
 

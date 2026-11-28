@@ -9,9 +9,8 @@ const { getApp } = require('../slack/client');
 const { getSlackConfig } = require('../config');
 const { deleteOldCompletedTasks, listCompletedTasks } = require('../tasks/tasks');
 const { getUpcomingEvents } = require('../calendar/sync');
-const { memoryStore } = require('./memory');
 const { prop, section, fields } = require('./format');
-const { computeWeekStats, getHistory, saveWeekStats, formatTrendSection, weekKey } = require('./weeklyStats');
+const { computeWeekStats, getHistory, saveWeekStats, formatTrendSection } = require('./weeklyStats');
 
 const UPCOMING_MEETING_DAYS = 7;
 
@@ -134,16 +133,6 @@ const runWeeklyDigest = async () => {
       console.log('Saved weekly stats');
     } catch (statsError) {
       console.error('Failed to save weekly stats:', statsError.message);
-    }
-
-    // Store digest in agentzero memory
-    try {
-      // Phoenix date: at 8pm Sunday the UTC date is already Monday
-      const today = weekKey().replace(/-/g, '_');
-      await memoryStore(`secondbrain_weekly_digest_${today}`, digest, 'daily');
-      console.log('Stored digest in agentzero memory');
-    } catch (memError) {
-      console.error('Failed to store in agentzero memory:', memError.message);
     }
 
     // Clean up completed Google Tasks older than 7 days
