@@ -1,7 +1,6 @@
 const { getApp } = require('./client');
-const { categorizeMessage, reclassifyMessage } = require('../claude/categorize');
+const { categorizeMessage, reclassifyMessage } = require('../capture/categorize');
 const { correctCapture } = require('../text/cleanup');
-const { parseDueDate } = require('../text/dates');
 const { createChannelFilter } = require('./channel');
 const { isHelpCommand, HELP_TEXT } = require('./help');
 const {
@@ -31,6 +30,11 @@ const safely = (fn, fallback) => {
     return fallback;
   }
 };
+
+// The Name stored on a Notion record. The Inbox Log's Destination Name must equal it exactly:
+// it is the Google Task description that maintenance matches to close the record.
+const storedName = (page, fallback) =>
+  (page?.properties?.Name?.title || []).map(t => t.plain_text).join('').trim() || fallback;
 const PROCESSING_REACTION = 'hourglass_flowing_sand';
 const DONE_REACTION = 'checkered_flag';
 const BLOCKED_REACTION = 'no_entry';
@@ -171,32 +175,33 @@ const setupHandlers = () => {
     await addReaction(app, message.channel, message.ts, PROCESSING_REACTION);
 
     try {
-      // Fix spelling and capitalisation first: the corrected text is what is classified and what
-      // the Inbox Log keeps as Original Text. Then parse a due date from it for the prompt.
+      // Fix spelling and capitalisation first: the corrected text is what the Inbox Log keeps
+      // as Original Text. categorizeMessage then strips filler, parses the due date and classifies.
       const captured = safely(() => correctCapture(text), text) || text;
-      const due = safely(() => parseDueDate(captured), null);
       if (captured !== text) console.log(`Corrected capture: ${JSON.stringify(text)} -> ${JSON.stringify(captured)}`);
-      console.log(`Processing message: ${captured.substring(0, 50)}...${due ? ` (due ${due.date} from "${due.matched}")` : ''}`);
+      console.log(`Processing message: ${captured.substring(0, 50)}...`);
 
-      // Categorize with Claude
-      const result = await categorizeMessage(captured, due);
+      // Clean up, extract the due date, and classify with the local model
+      const result = await categorizeMessage(captured);
       console.log(`Categorized as ${result.destination} with confidence ${result.confidence}`);
 
-      // Handle low confidence
-      if (result.confidence < CONFIDENCE_THRESHOLD || result.destination === 'needs_review') {
-        // Create inbox log entry for needs review
+      // Model unreachable, or not confident enough: ask for a one-word category in the thread
+      if (result.destination === 'needs_review' || result.confidence < CONFIDENCE_THRESHOLD) {
         await createInboxLogEntry({
           originalText: captured,
           destination: 'needs_review',
-          destinationName: result.destination,
+          destinationName: result.name,
           confidence: result.confidence,
           status: 'Needs Review',
           slackThreadTs: message.ts,
           filedTo: 'Needs Review'
         });
 
+        const why = result.reason === 'local model unavailable'
+          ? "The classifier on the Echo didn't answer, so I've saved this for review."
+          : `I'm not sure how to classify this (best guess ${result.destination}, confidence ${result.confidence.toFixed(2)}).`;
         await say({
-          text: `I'm not sure how to classify this (confidence: ${result.confidence.toFixed(2)}). Please reply in the thread with one word: a status (Backlog, Active, Blocked, Done) or destination (People, Projects, Admin).`,
+          text: `${why} Please reply in the thread with one word: a destination (People, Projects, Admin) or a status (Backlog, Active, Blocked, Done).`,
           thread_ts: message.ts
         });
         return;
@@ -209,7 +214,7 @@ const setupHandlers = () => {
       await createInboxLogEntry({
         originalText: captured,
         destination: result.destination,
-        destinationName: result.name,
+        destinationName: storedName(destEntry, result.name),
         destinationUrl: destEntry ? destEntry.url : null,
         notionRecordId: destEntry ? destEntry.id : null,
         confidence: result.confidence,
@@ -220,6 +225,9 @@ const setupHandlers = () => {
 
       // Reply with confirmation
       let replyText = `Filed as ${result.destination}\n\n*${result.name}*\nConfidence: ${result.confidence.toFixed(2)}`;
+      if (result.dueDate) {
+        replyText += `\nDue: ${result.dueDate}`;
+      }
       if (updatedExisting) {
         replyText += '\nUpdated the existing person';
       }
@@ -286,8 +294,8 @@ const handleCorrection = async (message, say) => {
       // A category update on a "Needs Review" item resolves the review → Backlog
       const resolvedStatus = currentStatus === 'Needs Review' ? 'Backlog' : null;
 
-      // Get new classification from Claude
-      const reclassified = await reclassifyMessage(originalText, parsed.newDestination, resolvedStatus || currentStatus || 'Backlog', safely(() => parseDueDate(originalText), null));
+      // Build the record's fields for the chosen category (no model needed)
+      const reclassified = await reclassifyMessage(originalText, parsed.newDestination, resolvedStatus || currentStatus || 'Backlog');
 
       // Create new entry in destination database
       const { destEntry, updatedExisting, reopened, status: filedStatus } =
@@ -296,7 +304,7 @@ const handleCorrection = async (message, say) => {
       // Update inbox log
       const inboxUpdates = {
         filedTo: parsed.newDestination,
-        destinationName: reclassified.name,
+        destinationName: storedName(destEntry, reclassified.name),
         destinationUrl: destEntry ? destEntry.url : null,
         notionRecordId: destEntry ? destEntry.id : null
       };

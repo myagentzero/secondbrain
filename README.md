@@ -1,25 +1,28 @@
 # Second Brain
 
-A self-hosted productivity system that captures thoughts from Slack, categorizes them with AI, and stores them in Notion databases.
+A self-hosted productivity system that captures thoughts from Slack, classifies them with a small local model, and stores them in Notion databases. Everything runs on an Echo Dot 2nd gen (postmarketOS); no cloud LLM is used.
 
 ## Features
 
 - **Capture**: Listen for messages in `#secondbrain` Slack channel
-- **Categorize**: Claude Haiku classifies into people/projects/admin (confidence > 0.6)
+- **Clean up**: Strip filler prefixes ("note:", "remind me to") and fix typos, without an LLM
+- **Dates**: Extract natural-language due dates ("by Friday", "before 09/04/2026") with chrono-node
+- **Categorize**: A fine-tuned SmolLM2-135M on the Echo classifies into people/projects/admin (confidence > 0.6); anything unsure goes to Needs Review
 - **Store**: Create entries in appropriate Notion database + Inbox Log audit trail
 - **Correct**: Handle "fix:" and "update:" replies to re-categorize or change status
-- **Digest**: Daily (5am) and weekly (Sunday 5pm) summaries with Google Tasks integration
-- **Deliver**: Post to Slack channels AND create Google Task events
+- **Plan**: Daily (5am weekdays) and weekly (Sunday 8pm) runs create Google Tasks from the Notion records, by rule
+- **Digest**: Each run also posts a digest to Slack, built from the data by rule (no model) in the familiar daily/weekly layout
+- **Close**: A completed Google Task closes its Notion record; the task description is the record's name, so matching is exact
 
 ## Stack
 
 | Layer | Tool | Cost |
 |-------|------|------|
 | Capture | Slack `#secondbrain` channel | Free |
-| Automation | Node.js on Raspberry Pi | $0 |
+| Automation | Node.js on an Echo Dot 2nd gen (postmarketOS) | $0 |
 | Storage | Notion (4 databases) | Free |
-| AI | Claude API (Haiku) | ~$1-2/month |
-| Delivery | Slack + Google Tasks | Free |
+| AI | Fine-tuned SmolLM2-135M on llama-server, on the same Echo | $0 |
+| Delivery | Google Tasks | Free |
 
 ## Setup
 
@@ -27,7 +30,7 @@ A self-hosted productivity system that captures thoughts from Slack, categorizes
 
 1. Slack workspace with bot permissions
 2. Notion integration with database access
-3. Anthropic API key
+3. The local classifier running under llama-server (see Local Model Setup)
 4. Google Cloud project with Calendar/Task API enabled
 
 ### Configuration
@@ -61,11 +64,14 @@ A self-hosted productivity system that captures thoughts from Slack, categorizes
 4. Share each database with the integration
 5. Copy integration token and database IDs to `credentials.json`
 
-### Anthropic Setup
+### Local Model Setup
 
-1. Go to https://console.anthropic.com/
-2. Create an API key
-3. Copy to `credentials.json` under `llm.secondary.apiKey`
+The classifier runs under llama-server on the Echo (see `training/README.md` to build the model):
+
+1. `sudo apk add llama-server` and copy the model to `/var/lib/llama-server/models/secondbrain-135m-q8_0.gguf`
+2. In `/etc/conf.d/llama-server`: `command_args="-m /var/lib/llama-server/models/secondbrain-135m-q8_0.gguf --host 127.0.0.1 --port 8090 -t 3 -c 1024 -np 1 --no-webui"`
+3. `sudo rc-update add llama-server default && sudo rc-service llama-server start`
+4. Set `localModel.baseUrl` in `credentials.json` (default `http://127.0.0.1:8090`)
 
 ## Running
 
@@ -88,9 +94,12 @@ npm run gws-calendar -- sync 1                              # Sync calendar 1 da
 npm run sync -- 1    # sync 1 day ahead
 npm run sync -- 4    # sync 4 days (weekend coverage, maximum allowed)
 
-# Run digests manually for testing
+# Run task planning manually (creates Google Tasks)
 npm run daily
 npm run weekly
+
+# Unit tests
+npm test
 
 # Run maintenance tasks manually
 npm run maintenance
@@ -123,23 +132,20 @@ Met with Sarah from marketing, she mentioned the Q2 budget review is coming up
 ```
 
 The bot will:
-1. Categorize it (e.g., "people")
-2. Extract relevant fields (name, context, follow-ups)
-3. Create a Notion entry
-4. Reply with confirmation
+1. Clean up the text and pull out a due date, if any
+2. Classify it with the local model (e.g., "people")
+3. Build the record's fields by rule (person's name, next action, notes)
+4. Create a Notion entry and reply with confirmation
+
+If the model is unreachable or unsure, it saves the capture as Needs Review and asks you to reply with one word.
 
 ### Correcting Classifications
 
-Reply to any captured message with:
-- `fix: projects` - re-categorize to a different destination
-- `update: done` - change the status
+Reply in the capture's thread with one word:
+- a destination (`people`, `projects`, `admin`) to re-categorize
+- a status (`backlog`, `active`, `blocked`, `done`) to change it
 
-### Prefixes for Better Accuracy
-
-For clearer classification, use prefixes:
-- `person: ...` for people
-- `project: ...` for projects
-- `admin: ...` for tasks/errands
+Corrections update the Inbox Log, so they become training data the next time the model is retrained (see `training/README.md`).
 
 ## Architecture
 
@@ -155,10 +161,14 @@ src/
 ├── notion/
 │   ├── client.js         # Notion API client
 │   └── databases.js      # CRUD for all 4 databases + Inbox Log
+├── time.js               # Phoenix date helpers
+├── capture/
+│   └── categorize.js     # Cleanup -> due date -> local model -> record fields
+├── text/
+│   ├── cleanup.js        # Filler prefixes + typo correction (SymSpell)
+│   └── dates.js          # Due dates (chrono-node)
 ├── llm/
-│   └── client.js         # LLM abstraction (LiteLLM with Anthropic fallback)
-├── claude/
-│   └── categorize.js     # AI categorization + digest generation prompts
+│   └── local.js          # llama-server client (the classifier)
 ├── calendar/
 │   ├── events.js         # Google Calendar event creation & agenda retrieval
 │   ├── sync.js           # Calendar sync from Outlook/shared calendars
@@ -166,9 +176,11 @@ src/
 ├── tasks/
 │   └── tasks.js          # Google Tasks CRUD + cleanup + completion
 └── digests/
-    ├── daily.js          # Daily digest (5am, Mon-Fri)
-    ├── weekly.js         # Weekly digest (Sunday 5pm)
-    └── maintenance.js    # Cleanup tasks (4:30am, noon, 4pm daily)
+    ├── planner.js        # Which records become tasks; completed-task matching
+    ├── daily.js          # Daily task planning (5am, Mon-Fri)
+    ├── weekly.js         # Weekly task planning (Sunday 8pm)
+    └── maintenance.js    # Auto-close + cleanup (4:30am daily, noon and 4pm weekdays)
+training/                 # Retrain the classifier from your Notion data
 ```
 
 ## CLI Tool
@@ -196,22 +208,21 @@ All times are in Phoenix timezone (UTC-7, no DST).
 
 ## Google Tasks Integration
 
-The digest system integrates with Google Tasks to provide better context:
+No model writes a digest. The daily and weekly runs choose records by rule, create Google Tasks for them, then post a rule-based digest to Slack (`#daily-digest` / `#weekly-digest`). A local model was tried for the write-up and got 2 of 12 sections right (see `training/DIGESTS.md`).
 
-### Daily Digest
-- Shows existing incomplete tasks to avoid duplicate suggestions
-- Shows recently completed tasks so the AI doesn't re-suggest finished work
-- Creates Google Tasks for the Top 3 Actions
+### Daily (5am, Mon-Fri)
+Up to 3 tasks: admin due today, overdue or undated (soonest first), then project next actions (least recently touched first), then people follow-ups. Backlog records come before Active ones. A record that already has an open task is skipped, and nothing is created while 5 or more tasks are open.
 
-### Weekly Digest
-- Includes completed tasks in the "What Moved Forward" analysis
-- Cleans up completed tasks older than 7 days after digest runs
+### Weekly (Sunday 8pm)
+Up to 5 tasks: one to review captures waiting in Needs Review, Backlog admin due in the next 7 days (on their due dates), and projects untouched for 14+ days (on Monday). It also records the week's stats and deletes completed tasks older than 7 days.
 
 ### Task Lifecycle
-1. Daily digest generates Top 3 Actions and creates Google Tasks
-2. User completes tasks in Google Tasks throughout the week
-3. Weekly digest sees completed tasks for progress tracking
-4. Old completed tasks (>7 days) are cleaned up after weekly digest
+1. A run creates a Google Task whose **description is exactly the record's name** (also the Inbox Log "Destination Name"), and marks the record Active
+2. You complete the task in Google Tasks
+3. Maintenance (4:30am daily, noon and 4pm weekdays) finds completed tasks whose description matches an open record's name, and marks the record and its Inbox Log rows Done
+4. Completed tasks older than 7 days are deleted on Sunday
+
+Editing a task's description breaks its link to the record; edit the title instead.
 
 ## Notion Database Schema
 
@@ -280,8 +291,8 @@ All scheduled tasks run in America/Phoenix timezone:
 | Time | Frequency | Task | Details |
 |------|-----------|------|---------|
 | 4:30 AM, 12:00 PM, 4:00 PM | Every day | Maintenance | Auto-close items whose Google Task was completed |
-| 5:00 AM | Mon-Fri | Daily digest | Generate top 3 actions, show incomplete tasks |
-| 5:00 PM | Sunday | Weekly digest | Weekly review, task cleanup |
+| 5:00 AM | Mon-Fri | Daily task planning | Create up to 3 Google Tasks, post the daily digest to Slack |
+| 8:00 PM | Sunday | Orphan cleanup + weekly task planning | Create next week's tasks, post the weekly review, record stats, delete old completed tasks |
 | 7am-3pm | Weekdays | Calendar sync | Sync 1 day ahead (hourly) |
 | 4:00 PM | Mon-Thu | Calendar sync | Sync 2 days ahead |
 | 4:00 PM | Friday | Calendar sync | Sync 4 days ahead (weekend coverage) |

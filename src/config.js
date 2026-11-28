@@ -39,21 +39,11 @@ const getNotionConfig = () => {
   return cfg.notion;
 };
 
-const getLLMConfig = () => {
-  const cfg = loadConfig();
-  if (!cfg.llm) {
-    throw new Error('LLM configuration not found in credentials.json');
-  }
-  return cfg.llm;
-};
+// Local classifier (llama-server on the Echo): { baseUrl, timeoutMs }; null when not configured
+const getLocalModelConfig = () => loadConfig().localModel || null;
 
 // Name used to personalize digests; null when not configured
 const getUserName = () => loadConfig().user?.name?.trim() || null;
-
-const getLLMUserAgent = () => {
-  const cfg = loadConfig();
-  return (cfg.llm && cfg.llm.userAgent) || 'secondbrain/1.0';
-};
 
 module.exports = {
   loadConfig,
@@ -61,7 +51,6 @@ module.exports = {
   getCalendarConfig,
   getSlackConfig,
   getNotionConfig,
-  getLLMConfig,
-  getLLMUserAgent,
+  getLocalModelConfig,
   getUserName
 };

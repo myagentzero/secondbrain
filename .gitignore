@@ -111,3 +111,10 @@ dist
 
 # Weekly digest stats history
 data/
+
+# Training data and checkpoints (contain your notes)
+training/data/
+training/venv/
+training/ckpt-*/
+training/*.gguf
+training/llama.cpp/

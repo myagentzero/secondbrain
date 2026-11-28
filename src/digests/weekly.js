@@ -1,168 +1,131 @@
+// Weekly run (Sunday 8pm): create next week's Google Tasks by rule, then post a rule-based
+// weekly review to Slack (src/digests/slackDigest.js). No LLM.
+//   - Backlog admin tasks due in the next 7 days, on their due dates
+//   - projects untouched for 14+ days, on Monday, so nothing sits in Backlog unnoticed
+//   - one "review N captures in Needs Review" task when any are waiting
+// It also records the week's stats and deletes completed tasks older than 7 days, as before.
+
 const {
   queryWeekInboxLog,
   queryAllOpenProjects,
   queryAllOpenAdmin,
+  queryAdminDueWithin,
   queryNeedsReviewInboxLog
 } = require('../notion/databases');
-const { generateWeeklyDigest } = require('../claude/categorize');
-const { getApp } = require('../slack/client');
-const { getSlackConfig } = require('../config');
-const { deleteOldCompletedTasks, listCompletedTasks } = require('../tasks/tasks');
+const { createTasksFromPlan, deleteOldCompletedTasks, listCompletedTasks, listTasks } = require('../tasks/tasks');
+const { planWeeklyTasks } = require('./planner');
+const { activateTaskedRecords } = require('./daily');
+const { computeWeekStats, saveWeekStats, getHistory } = require('./weeklyStats');
+const { formatWeeklyDigest } = require('./slackDigest');
 const { getUpcomingEvents } = require('../calendar/sync');
-const { prop, section, fields } = require('./format');
-const { computeWeekStats, getHistory, saveWeekStats, formatTrendSection } = require('./weeklyStats');
+const { getApp } = require('../slack/client');
+const { getSlackConfig, getUserName } = require('../config');
 
 const UPCOMING_MEETING_DAYS = 7;
+const { phoenixDate } = require('../time');
 
-// Convert the model's standard markdown output into Slack mrkdwn, since Slack
-// doesn't render # headers or **bold**
-const sanitizeForSlack = (text) => {
-  return text
-    .replace(/^#{1,6}\s+(.*)$/gm, '*$1*')
-    .replace(/\*\*(.+?)\*\*/g, '*$1*')
-    .split('\n')
-    .filter(line => !/^-{3,}$/.test(line.trim()))
-    .join('\n')
-    .trim();
+const WEEKLY_TASK_LIMIT = 5;
+const STALE_PROJECT_DAYS = 14;
+
+// The next Monday as YYYY-MM-DD, in Phoenix time (the run is Sunday night)
+const nextMonday = (now = new Date()) => {
+  const today = new Date(`${phoenixDate(now)}T00:00:00Z`);
+  const add = ((8 - today.getUTCDay()) % 7) || 7;
+  today.setUTCDate(today.getUTCDate() + add);
+  return today.toISOString().slice(0, 10);
 };
 
-// One Inbox Log entry: "[filed-to] destination name (or start of the original text)"
-const inboxLine = (item, i) => {
-  const originalText = prop.title(item, 'Original Text') || 'No text';
-  const destName = prop.text(item, 'Destination Name') || originalText.substring(0, 60);
-  return `${i + 1}. [${prop.select(item, 'Filed-To') || 'Unknown'}] ${destName}`;
-};
+const runWeeklyDigest = async (now = new Date()) => {
+  console.log('Running weekly task planning...');
 
-// Format upcoming Outlook/shared calendar meetings
-const formatUpcomingEvents = (events) =>
-  section('UPCOMING MEETINGS THIS WEEK', events.map((event, i) => {
-    const start = new Date(event.start.dateTime || event.start.date);
-    const when = start.toLocaleString('en-US', {
-      weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-      timeZone: 'America/Phoenix'
-    });
+  const [inboxLog, projects, openAdmin, upcomingAdmin, needsReview, openTasks, completedTasks, upcomingEvents] = await Promise.all([
+    queryWeekInboxLog(),
+    queryAllOpenProjects(),
+    queryAllOpenAdmin(),
+    queryAdminDueWithin(7),
+    queryNeedsReviewInboxLog(),
+    listTasks(),
+    listCompletedTasks(7),
+    getUpcomingEvents(UPCOMING_MEETING_DAYS).catch(error => {
+      console.error('Failed to fetch upcoming meetings:', error.message);
+      return [];
+    })
+  ]);
 
-    return `${i + 1}. [${when}] ${event.summary}${event.location ? ' @ ' + event.location : ''}`;
-  }));
+  console.log(`Found ${upcomingAdmin.results.length} admin tasks due this week, ${projects.results.length} open projects, ${needsReview.results.length} needing review, ${openTasks.length} open Google Tasks`);
 
-const formatOpenProjects = (projects) =>
-  section('OPEN PROJECTS', projects.flatMap((p, i) => [
-    `${i + 1}. ${prop.title(p, 'Name') || 'Untitled'}`,
-    ...fields([
-      ['Status', prop.select(p, 'Status') || 'Unknown'],
-      ['Next', prop.text(p, 'Next Action')],
-      ['Last Touched', prop.date(p, 'Last Touched') || 'Unknown']
-    ])
-  ]));
+  const plan = planWeeklyTasks({
+    upcomingAdmin: upcomingAdmin.results,
+    projects: projects.results,
+    openTasks,
+    needsReviewCount: needsReview.results.length,
+    now,
+    staleDays: STALE_PROJECT_DAYS,
+    limit: WEEKLY_TASK_LIMIT,
+    monday: nextMonday(now)
+  });
 
-const formatOpenAdminTasks = (adminTasks) =>
-  section('OPEN ADMIN TASKS', adminTasks.flatMap((task, i) => [
-    `${i + 1}. ${prop.title(task, 'Name') || 'Untitled'}`,
-    ...fields([
-      ['Status', prop.select(task, 'Status')],
-      ['Notes', prop.text(task, 'Notes')],
-      ['Due', prop.date(task, 'Due Date')],
-      ['Created', prop.date(task, 'Created') || 'Unknown'],
-      ['Last Touched', prop.date(task, 'Last Touched')]
-    ])
-  ]));
+  // The weekly plan is the week's schedule, so it is created even when tasks are open
+  const created = plan.length ? await createTasksFromPlan(plan, { maxOpen: Infinity, openTasks }) : [];
+  await activateTaskedRecords(created);
 
-// Build the weekly context. Each fact appears once: per-category counts live in the
-// trend section, and Needs Review items are listed only under NEEDS REVIEW.
-const buildWeeklyContext = (inboxLog, projects, adminTasks, needsReviewItems, upcomingEvents, trendSection = '') => {
-  const needsReviewIds = new Set(needsReviewItems.results.map(item => item.id));
-  const captured = inboxLog.results.filter(item => !needsReviewIds.has(item.id));
+  // History is read before this week is saved, so the trend compares against prior weeks only
+  const stats = computeWeekStats(inboxLog.results, completedTasks, now);
+  const history = getHistory(stats.weekEnding);
 
-  return [
-    section('ITEMS CAPTURED LAST WEEK', captured.map(inboxLine)),
-    trendSection,
-    formatOpenProjects(projects.results),
-    formatOpenAdminTasks(adminTasks.results),
-    section('NEEDS REVIEW', needsReviewItems.results.map(inboxLine)),
-    formatUpcomingEvents(upcomingEvents)
-  ].join('');
-};
-
-const runWeeklyDigest = async () => {
-  console.log('Running weekly digest...');
+  await postWeeklyDigest({
+    stats,
+    history,
+    completedTasks,
+    projects: projects.results,
+    openAdmin: openAdmin.results,
+    needsReview: needsReview.results,
+    upcomingEvents,
+    createdTasks: created,
+    now
+  });
 
   try {
-    // Query Notion databases, completed tasks, and upcoming meetings
-    const [inboxLog, projects, adminTasks, completedTasks, needsReviewItems, upcomingEvents] = await Promise.all([
-      queryWeekInboxLog(),
-      queryAllOpenProjects(),
-      queryAllOpenAdmin(),
-      listCompletedTasks(7),
-      queryNeedsReviewInboxLog(),
-      getUpcomingEvents(UPCOMING_MEETING_DAYS).catch(err => {
-        console.error('Failed to fetch upcoming meetings:', err.message);
-        return [];
-      })
-    ]);
+    saveWeekStats(stats);
+    console.log('Saved weekly stats');
+  } catch (error) {
+    console.error('Failed to save weekly stats:', error.message);
+  }
 
-    console.log(`Found ${inboxLog.results.length} inbox items, ${projects.results.length} projects, ${adminTasks.results.length} admin tasks, ${completedTasks.length} completed tasks, ${needsReviewItems.results.length} needing review, ${upcomingEvents.length} upcoming meetings`);
+  const deleted = await deleteOldCompletedTasks(7);
+  console.log(`Weekly run complete: created ${created.length} task(s), cleaned up ${deleted} completed task(s)`);
+  return { created, deleted };
+};
 
-    // Compare this week against the stored prior weeks
-    const weekStats = computeWeekStats(inboxLog.results, completedTasks);
-    const trendSection = formatTrendSection(weekStats, getHistory(weekStats.weekEnding));
-
-    // Build context
-    const context = buildWeeklyContext(inboxLog, projects, adminTasks, needsReviewItems, upcomingEvents, trendSection);
-
-    // Generate digest with Claude
-    const rawDigest = await generateWeeklyDigest(context, completedTasks);
-    const digest = sanitizeForSlack(rawDigest);
-    console.log('Weekly digest generated');
-
-    // Post to Slack #weekly-digest channel
-    const app = getApp();
+const postWeeklyDigest = async (data) => {
+  try {
+    const text = formatWeeklyDigest({ ...data, userName: getUserName() });
     const config = getSlackConfig();
-    const weeklyDigestChannel = config.weeklyDigestChannel || 'weekly-digest';
-
-    await app.client.chat.postMessage({
-      channel: weeklyDigestChannel,
-      text: digest,
+    await getApp().client.chat.postMessage({
+      channel: config.weeklyDigestChannel || 'weekly-digest',
+      text,
       username: 'Weekly Digest',
       icon_emoji: ':date:'
     });
-    console.log('Posted to Slack');
-
-    // Persist only after a successful post so a failed run doesn't record a week
-    try {
-      saveWeekStats(weekStats);
-      console.log('Saved weekly stats');
-    } catch (statsError) {
-      console.error('Failed to save weekly stats:', statsError.message);
-    }
-
-    // Clean up completed Google Tasks older than 7 days
-    const deletedCount = await deleteOldCompletedTasks(7);
-    console.log(`Cleaned up ${deletedCount} completed tasks`);
-
-    console.log('Weekly digest complete');
-    return digest;
-
+    console.log('Posted weekly digest to Slack');
   } catch (error) {
-    console.error('Error running weekly digest:', error);
-    throw error;
+    console.error('Failed to post weekly digest to Slack:', error.message);
   }
 };
 
 // Allow running directly for testing
 if (require.main === module) {
   const { startApp } = require('../slack/client');
-
-  (async () => {
-    await startApp();
-    await runWeeklyDigest();
-    process.exit(0);
-  })().catch(err => {
-    console.error(err);
-    process.exit(1);
-  });
+  startApp()
+    .then(() => runWeeklyDigest())
+    .then(() => process.exit(0))
+    .catch(err => {
+      console.error(err);
+      process.exit(1);
+    });
 }
 
 module.exports = {
   runWeeklyDigest,
-  buildWeeklyContext
+  nextMonday
 };

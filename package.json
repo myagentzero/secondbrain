@@ -1,7 +1,7 @@
 {
   "name": "secondbrain",
   "version": "2.0.0",
-  "description": "Second Brain: Calendar sync + AI-powered capture system",
+  "description": "Second Brain: Calendar sync + capture system with a local classifier",
   "main": "index.js",
   "scripts": {
     "brain": "node src/index.js",
@@ -22,7 +22,6 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.131.0",
     "@notionhq/client": "^5.27.0",
     "@slack/bolt": "^5.1.0",
     "chrono-node": "^2.10.3",
@@ -30,7 +29,6 @@
     "ical-expander": "^3.2.0",
     "ical.js": "^1.5.0",
     "node-cron": "^4.6.0",
-    "node-fetch": "^3.3.2",
-    "openai": "^7.28.0"
+    "node-fetch": "^3.3.2"
   }
 }

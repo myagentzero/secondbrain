@@ -1,13 +1,12 @@
 const fs = require('fs');
 const path = require('path');
+const { phoenixDate } = require('../time');
 
 const STATS_PATH = path.join(__dirname, '..', '..', 'data', 'weekly-stats.json');
 const HISTORY_WEEKS = 5;
-const TIMEZONE = 'America/Phoenix';
 
 // YYYY-MM-DD in Phoenix time; this is the key for the week ending that day
-const weekKey = (now = new Date()) =>
-  now.toLocaleDateString('en-CA', { timeZone: TIMEZONE });
+const weekKey = (now = new Date()) => phoenixDate(now);
 
 // Reduce the week's raw data to the numbers we keep long-term
 const computeWeekStats = (inboxItems, completedTasks, now = new Date()) => {
@@ -59,31 +58,6 @@ const getHistory = (currentWeekEnding, filePath = STATS_PATH) =>
     .filter(w => w.weekEnding < currentWeekEnding)
     .slice(-HISTORY_WEEKS);
 
-const formatWeekLine = (w, label = '') => {
-  const cats = Object.entries(w.byCategory || {}).map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
-  const done = w.tasksCompleted == null ? 'tasks completed not recorded' : `${w.tasksCompleted} tasks completed`;
-  return `- ${w.weekEnding}${label}: ${w.captures} captures (${cats}); ${done}`;
-};
-
-// Context section comparing the current week with up to 5 prior weeks
-const formatTrendSection = (current, history) => {
-  let text = '\n## WEEKLY TREND (oldest first)\n';
-  if (!history.length) {
-    return text + 'No prior weeks recorded yet; do not claim any trend.\n' + formatWeekLine(current, ' (this week)') + '\n';
-  }
-
-  history.forEach(w => { text += formatWeekLine(w) + '\n'; });
-  text += formatWeekLine(current, ' (this week)') + '\n';
-
-  // Average only over weeks that have the value (seeded weeks may lack tasksCompleted)
-  const avg = (key) => {
-    const vals = history.map(w => w[key]).filter(v => v != null);
-    return vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1) : 'n/a';
-  };
-  text += `- Prior ${history.length}-week average: ${avg('captures')} captures, ${avg('tasksCompleted')} tasks completed\n`;
-  return text;
-};
-
 module.exports = {
   STATS_PATH,
   HISTORY_WEEKS,
@@ -91,6 +65,5 @@ module.exports = {
   computeWeekStats,
   loadStats,
   saveWeekStats,
-  getHistory,
-  formatTrendSection
+  getHistory
 };

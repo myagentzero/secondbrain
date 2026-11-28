@@ -8,7 +8,7 @@ const {
   queryAllInboxLogRecordIds,
   getSlackThreadTs
 } = require('../notion/databases');
-const { matchCompletedTasksToInbox } = require('../claude/categorize');
+const { matchCompletedTasks } = require('./planner');
 const { listCompletedTasks } = require('../tasks/tasks');
 const { getApp } = require('../slack/client');
 const { getSlackConfig, getNotionConfig } = require('../config');
@@ -33,8 +33,9 @@ const runDailyMaintenance = async () => {
       return { closed: 0 };
     }
 
-    // Match completed tasks to open inbox items using Claude
-    const { matches } = await matchCompletedTasksToInbox(recentCompleted, openInbox.results);
+    // A task's notes are its record's name, so a completed task closes the open Inbox Log
+    // rows whose Destination Name is exactly that
+    const matches = matchCompletedTasks(recentCompleted, openInbox.results);
     console.log(`Found ${matches.length} matches to auto-close`);
 
     if (matches.length === 0) {
@@ -42,25 +43,14 @@ const runDailyMaintenance = async () => {
       return { closed: 0 };
     }
 
-    // Build a lookup map from inbox results
-    const inboxMap = new Map();
-    for (const item of openInbox.results) {
-      inboxMap.set(item.id, item);
-    }
-
     const app = getApp();
     const config = getSlackConfig();
     const channel = config.secondbrainChannel || 'secondbrain';
     let closed = 0;
 
-    for (const match of matches) {
+    for (const [i, { entry, task }] of matches.entries()) {
+      const name = entry.properties?.['Destination Name']?.rich_text?.map(t => t.plain_text).join('') || 'Untitled';
       try {
-        const entry = inboxMap.get(match.inboxItemId);
-        if (!entry) {
-          console.warn(`Inbox item ${match.inboxItemId} not found in results, skipping`);
-          continue;
-        }
-
         const notionRecordId = entry.properties?.['Notion Record ID']?.rich_text?.[0]?.plain_text;
         const filedTo = entry.properties?.['Filed-To']?.select?.name;
         const threadTs = getSlackThreadTs(entry);
@@ -81,11 +71,11 @@ const runDailyMaintenance = async () => {
 
         // Post Slack thread reply (rows created outside Slack have no thread to reply to)
         if (!threadTs) {
-          console.log(`No Slack thread for ${match.inboxDestinationName}; skipping Slack reply`);
+          console.log(`No Slack thread for ${name}; skipping Slack reply`);
         } else {
           const reply = await app.client.chat.postMessage({
             channel,
-            text: `Auto-closed: matched completed task "${match.matchedTaskTitle}"`,
+            text: `Auto-closed: matched completed task "${task.title}"`,
             thread_ts: threadTs
           });
 
@@ -97,14 +87,14 @@ const runDailyMaintenance = async () => {
         }
 
         closed++;
-        console.log(`Auto-closed: ${match.inboxDestinationName} (matched "${match.matchedTaskTitle}")`);
+        console.log(`Auto-closed: ${name} (matched "${task.title}")`);
 
         // Rate limit between updates
-        if (matches.indexOf(match) < matches.length - 1) {
+        if (i < matches.length - 1) {
           await sleep(RATE_LIMIT_MS);
         }
       } catch (error) {
-        console.error(`Failed to auto-close ${match.inboxDestinationName}:`, error.message);
+        console.error(`Failed to auto-close ${name}:`, error.message);
       }
     }
 

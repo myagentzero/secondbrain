@@ -1,0 +1,1 @@
+{"system": "Classify the note into one category. admin: a one-off task, errand, reminder, or meeting prep. projects: ongoing multi-step work. people: about a person or a conversation to have with them. Answer with one word: admin, projects, or people.", "labels": ["admin", "projects", "people"], "trained_on": 193, "all": true}

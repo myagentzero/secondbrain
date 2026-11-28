@@ -13,13 +13,13 @@ let calSyncMonThuJob = null;
 let calSyncFridayJob = null;
 
 const startScheduler = () => {
-  // Daily digest at 5:00 AM Phoenix time, weekdays only (Mon-Fri)
+  // Daily task planning at 5:00 AM Phoenix time, weekdays only (Mon-Fri): creates Google Tasks
   dailyJob = cron.schedule('0 5 * * 1-5', async () => {
-    console.log('Running scheduled daily digest...');
+    console.log('Running scheduled daily task planning...');
     try {
       await runDailyDigest();
     } catch (error) {
-      console.error('Daily digest failed:', error);
+      console.error('Daily task planning failed:', error);
     }
   }, {
     timezone: 'America/Phoenix'
@@ -47,20 +47,20 @@ const startScheduler = () => {
     timezone: 'America/Phoenix'
   });
 
-  // Weekly orphan cleanup + digest at 8:00 PM on Sunday
+  // Weekly orphan cleanup + task planning at 8:00 PM on Sunday
   weeklyJob = cron.schedule('0 20 * * 0', async () => {
-    console.log('Running scheduled weekly orphan cleanup and digest...');
-    // Independent try blocks so a cleanup failure can't skip the digest
+    console.log('Running scheduled weekly orphan cleanup and task planning...');
+    // Independent try blocks so a cleanup failure can't skip the planning
     try {
       await runWeeklyOrphanCleanup();
     } catch (error) {
       console.error('Weekly orphan cleanup failed:', error);
     }
     try {
-      console.log('Running scheduled weekly digest...');
+      console.log('Running scheduled weekly task planning...');
       await runWeeklyDigest();
     } catch (error) {
-      console.error('Weekly digest failed:', error);
+      console.error('Weekly task planning failed:', error);
     }
   }, {
     timezone: 'America/Phoenix'
@@ -104,8 +104,8 @@ const startScheduler = () => {
 
   console.log('Scheduler started:');
   console.log('  - Daily maintenance: 4:30 AM (Every day), 12:05 PM and 4:05 PM (Mon-Fri)');
-  console.log('  - Daily digest: 5:00 AM (Mon-Fri)');
-  console.log('  - Weekly orphan cleanup + digest: Sunday 8:00 PM');
+  console.log('  - Daily task planning (Google Tasks): 5:00 AM (Mon-Fri)');
+  console.log('  - Weekly orphan cleanup + task planning: Sunday 8:00 PM');
   console.log('  - Calendar sync: Weekdays 7am-3pm hourly (1 day ahead)');
   console.log('  - Calendar sync: Mon-Thu 4pm-6pm hourly (2 days ahead)');
   console.log('  - Calendar sync: Friday 4pm (4 days ahead)');

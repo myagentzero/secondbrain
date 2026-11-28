@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Second Brain is an AI-powered productivity system that captures thoughts from Slack, categorizes them with Claude, and stores them in Notion databases. It also syncs events from Outlook/Google calendars and generates daily/weekly digests.
+Second Brain is a productivity system that captures thoughts from Slack, classifies them with a small fine-tuned model running locally (llama-server on the Echo Dot), and stores them in Notion databases. Text cleanup and due-date parsing are rule-based, not LLM. It also syncs events from Outlook/Google calendars and creates Google Tasks daily and weekly from the Notion records. No cloud LLM is used.
 
 ## Setup and Configuration
 
@@ -16,7 +16,7 @@ Second Brain is an AI-powered productivity system that captures thoughts from Sl
 - **Slack**: Bot Token (`xoxb-...`) and App Token (`xapp-...`) for Socket Mode
 - **Notion**: Integration token and database IDs (4 databases needed)
 - **Google**: OAuth credentials for Calendar & Tasks APIs
-- **Anthropic**: API key for Claude categorization
+- **Local model**: `localModel.baseUrl` (llama-server, default `http://127.0.0.1:8090`) and optional `timeoutMs`
 
 ### First Run
 ```bash
@@ -29,8 +29,9 @@ On first run with Google APIs, follow the OAuth flow to authorize.
 
 ```bash
 npm run brain      # Run main service (Slack bot + scheduler)
-npm run daily      # Run daily digest manually
-npm run weekly     # Run weekly digest manually
+npm run daily      # Run daily task planning manually (creates Google Tasks)
+npm run weekly     # Run weekly task planning manually (creates Google Tasks)
+npm test           # Unit tests (node:test)
 npm run maintenance # Run daily maintenance tasks
 npm run maintenance cleanup # Run weekly orphan cleanup
 npm run sync -- 1  # Sync calendar 1 day ahead
@@ -49,15 +50,15 @@ src/
 ├── notion/
 │   ├── client.js         # Notion API client
 │   └── databases.js      # CRUD operations for 4 databases
-├── llm/
-│   └── client.js         # LLM abstraction (LiteLLM + Anthropic fallback)
-├── claude/
-│   └── categorize.js     # Categorization logic and digest prompts
+├── time.js               # Phoenix YYYY-MM-DD helpers (locale-independent)
+├── capture/
+│   └── categorize.js     # Capture pipeline: cleanup -> due date -> local model -> record fields
 ├── text/
-│   ├── cleanup.js        # Spelling (SymSpell, 80k dictionary) + capitalisation for captures
-│   ├── dates.js          # Natural-language due dates (chrono-node)
-│   └── dictionary/       # SymSpell frequency dictionary (en-80k, MIT)
-├── time.js               # Locale-independent Phoenix date helpers
+│   ├── cleanup.js        # Capture correction (spelling + capitalisation), filler stripping (no LLM)
+│   ├── dates.js          # Due dates with chrono-node (no LLM)
+│   └── dictionary/       # SymSpell frequency dictionary (en-40k, MIT)
+├── llm/
+│   └── local.js          # llama-server client: grammar-constrained label + confidence
 ├── calendar/
 │   ├── events.js         # Google Calendar event creation
 │   ├── sync.js           # Calendar sync from Outlook/shared calendars
@@ -65,20 +66,23 @@ src/
 ├── tasks/
 │   └── tasks.js          # Google Tasks CRUD
 └── digests/
-    ├── daily.js          # Daily digest logic
-    ├── weekly.js         # Weekly digest logic
-    ├── weeklyStats.js    # Rolling 5-week stats store + trend formatting
-    ├── format.js         # Shared helpers for building LLM context sections
+    ├── daily.js          # Daily task planning (Google Tasks)
+    ├── weekly.js         # Weekly task planning, stats, old-task cleanup
+    ├── weeklyStats.js    # Rolling 5-week stats store
+    ├── planner.js        # Rule-based task selection + completed-task matching
+    ├── slackDigest.js    # Rule-based daily/weekly Slack digest text
+    ├── format.js         # Notion property readers
     └── maintenance.js    # Cleanup and maintenance tasks
+training/                 # Export, fine-tune and evaluate the classifier (see training/README.md)
 ```
 
 ## Core Components
 
 **src/slack/handlers.js** - Message handlers for:
 - Capturing messages from `#secondbrain` channel
-- Correcting each capture first (`correctCapture`: Slack entities decoded, typos fixed, sentence/day/month/"I" capitalised; wording and filler kept). The corrected text is both what Claude classifies and the Inbox Log's Original Text
-- Parsing a due date from the corrected text with chrono-node (`parseDueDate`) and passing it to the prompt as `<due_date phrase="...">YYYY-MM-DD</due_date>`; if Claude returns no due date for an admin record, the parsed one is used
-- Categorizing with Claude AI (people/projects/admin, confidence > 0.6)
+- Correcting each capture first (`correctCapture`: Slack entities decoded, typos fixed, sentence/day/month/"I" capitalised; wording kept). The corrected text is the Inbox Log's Original Text
+- Then stripping filler prefixes, extracting a due date (chrono-node), and classifying with the local model (people/projects/admin, confidence > 0.6). Record fields (name, person, next action, notes) are built by rule in `src/capture/categorize.js`
+- If the local model is unreachable or below 0.6, the capture is logged as Needs Review and the thread asks for a one-word category; nothing falls back to a cloud LLM
 - A capture classified as people whose name already exists updates that People record (merges context/follow-ups/tags; a Done person reopens to Backlog with context and follow-ups replaced) instead of creating a duplicate; the Inbox Log still gets a new row with the new Slack Thread TS
 - "fix:" replies for re-categorization
 - "update:" replies for status changes
@@ -88,20 +92,20 @@ src/
 - People, Projects, Admin databases
 - CRUD operations and field updates
 
-**src/digests/daily.js** - Daily digest at 5am (weekdays only):
-- Shows existing incomplete Google Tasks
-- Generates Top 3 Actions with Claude, favoring Backlog items
-- Creates Google Tasks for suggestions, then marks each source record (and all its Backlog Inbox Log rows) Active
-- Posts to Slack
+**src/digests/daily.js** - Daily task planning at 5am (weekdays only), no LLM:
+- Picks up to 3 records by rule (`planDailyTasks`): admin due today/overdue/undated (soonest first), then project next actions (least recently touched), then people follow-ups; Backlog before Active; skips records that already have an open task
+- Creates the Google Tasks (skipped when 5+ are already open), then marks each source record (and all its Backlog Inbox Log rows) Active
+- **Each task's notes (description) is exactly the record's Name**, which is also the Inbox Log Destination Name
+- Then posts a rule-based digest to `slack.dailyDigestChannel` (`formatDailyDigest` in `src/digests/slackDigest.js`), in main's layout: Top Actions Today (new + open tasks), People to Connect With, Watch Out For (overdue admin, projects untouched 7+ days), One Small Win (latest completed task). A Slack failure is logged and doesn't undo the tasks
 
-**src/digests/weekly.js** - Weekly digest at 8pm Sunday:
-- Analyzes completed tasks from the week
-- Generates progress analysis and next week focus
+**src/digests/weekly.js** - Weekly task planning at 8pm Sunday, no LLM:
+- Creates up to 5 Google Tasks (`planWeeklyTasks`): a "Review N captures in Needs Review" task if any wait, Backlog admin due in the next 7 days (on their due dates), and projects untouched for 14+ days (on Monday). Blocked projects are skipped
+- Posts a rule-based weekly review to `slack.weeklyDigestChannel` (`formatWeeklyDigest`): Quick Stats vs. the prior-week average, What Moved Forward, Open Loops, Needs Review, Week Ahead: Meetings (calendar), Patterns I Notice (only when the numbers support one), Suggested Focus (the tasks just created)
 - Cleans up old completed tasks (>7 days)
-- Records weekly stats (captures by category, tasks completed) in `data/weekly-stats.json` (gitignored) via `src/digests/weeklyStats.js`; the prior 5 weeks plus the current week are passed to the LLM as a WEEKLY TREND section
+- Records weekly stats (captures by category, tasks completed) in `data/weekly-stats.json` (gitignored) via `src/digests/weeklyStats.js`
 
 **src/digests/maintenance.js** - Maintenance tasks:
-- **Daily**: Matches completed Google Tasks to open inbox items and auto-closes them
+- **Daily**: Auto-closes open Inbox Log rows whose Destination Name exactly equals a recently completed task's notes (`matchCompletedTasks`), and their records. No LLM
 - **Weekly**: Orphan cleanup — archives records from People/Projects/Admin tables that aren't referenced in Inbox Log
 
 **src/calendar/sync.js** - Calendar sync logic:
@@ -122,8 +126,8 @@ src/
 The scheduler (node-cron) manages these tasks in America/Phoenix timezone:
 
 - **4:30 AM (every day), 12:05 PM and 4:05 PM (Mon-Fri)**: Daily maintenance (auto-close items whose Google Task was completed)
-- **5:00 AM (Mon-Fri)**: Daily digest generation
-- **8:00 PM (Sundays)**: Weekly orphan cleanup + weekly digest generation
+- **5:00 AM (Mon-Fri)**: Daily task planning
+- **8:00 PM (Sundays)**: Weekly orphan cleanup + weekly task planning
 - **7am-3pm (weekdays, hourly)**: Calendar sync (1 day ahead)
 - **4pm, 5pm, 6pm (Mon-Thu)**: Calendar sync (2 days ahead)
 - **4pm (Fridays)**: Calendar sync (4 days ahead, covers weekend)
@@ -139,17 +143,18 @@ All databases have "Last Touched" date field and are linked from Inbox Log.
 
 ## Status Lifecycle
 
-New captures start as **Backlog** (Inbox Log, People, Projects, Admin). A record becomes **Active** only when the daily digest adds it to Google Tasks (the digest cites the record via `sourceId`). Blocked/Done work as before.
+New captures start as **Backlog** (Inbox Log, People, Projects, Admin). A record becomes **Active** only when the daily or weekly run creates a Google Task for it (via the plan's `sourceId`). Blocked/Done work as before.
 
 ## Important Notes
 
 - Token files (`token.json`, `credentials.json`) are gitignored for security
 - Slack bot uses Socket Mode (xapp token) for reliable connection
-- LLM client falls back to Anthropic SDK if primary provider fails
+- Digests are rule-based on purpose: SmolLM2-135M/360M were benchmarked on the Echo writing digest sections and got 2 of 12 right, and the 360M model doesn't fit in RAM beside the classifier (training/DIGESTS.md). Don't route digest text through the local model
+- The classifier runs on the Echo (`rc-service llama-server`), model `/var/lib/llama-server/models/secondbrain-135m-q8_0.gguf`. Use Q8_0: Q4_0 degrades it badly. `SYSTEM_PROMPT` in `src/llm/local.js` must match the prompt in `training/train.py`
+- Destination Name is written from the stored Notion Name (`storedName` in handlers.js) so task notes, Name and Destination Name always match
+- Spelling never learns from captures; work vocabulary is the hand-curated `PROTECTED_WORDS` in `src/text/cleanup.js`, and capitalised words are only corrected to it, so names are never "fixed". The index is built at startup (~125 MB for 80k words); `spelling.maxWords` in credentials.json (e.g. 40000) trades accuracy for memory. If correction throws, the capture is saved as typed
+- Dates go through `src/time.js`: Alpine's Node has English-US locale data only, so `toLocaleDateString('en-CA')` is not YYYY-MM-DD there
 - All scheduled tasks use America/Phoenix timezone
 - Confidence threshold for categorization is 0.6 (60%)
-- Spelling never learns from captures (a word misspelled the same way twice is still wrong); work vocabulary is the hand-curated `PROTECTED_WORDS` in `src/text/cleanup.js`. Capitalised words are only corrected to a protected term, so names are never "fixed"
-- The spelling index is built at startup (~125 MB RAM for 80k words); `spelling.maxWords` in credentials.json (e.g. 40000) trades accuracy for memory on a small Pi
-- Text fixes are best-effort: if correction or date parsing throws, the capture is saved as typed
 - Events synced with COLOR_ID = 8 for visual identification
 - Weekly orphan cleanup ensures referential integrity: records are archived if not linked from Inbox Log

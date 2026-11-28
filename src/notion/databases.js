@@ -1,11 +1,10 @@
 const { getDatabaseIds, queryDatabase, createPage, updatePage } = require('./client');
+const { phoenixDateTime } = require('../time');
 
 // Stamped on every Inbox Log row this app creates (the "Created by" column)
 const APP_NAME = require('../../package.json').name;
 
-const getMSTDate = () => {
-  return new Date().toLocaleString('sv-SE', { timeZone: 'America/Phoenix' }).replace(' ', 'T');
-};
+const getMSTDate = () => phoenixDateTime();
 
 // Notion rejects rich text / title content over 2000 characters
 const NOTION_TEXT_LIMIT = 2000;
@@ -480,6 +479,26 @@ const queryUpcomingAdmin = async () => {
   });
 };
 
+// Backlog admin tasks due in the next `days` days (after today), soonest first (weekly run)
+const queryAdminDueWithin = async (days = 7) => {
+  const { admin } = getDatabaseIds();
+  const today = getMSTDate().split('T')[0];
+  const end = new Date(`${today}T00:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + days);
+
+  return queryAll({
+    database_id: admin,
+    filter: {
+      and: [
+        { property: 'Due Date', date: { after: today } },
+        { property: 'Due Date', date: { on_or_before: end.toISOString().slice(0, 10) } },
+        { property: 'Status', select: { equals: 'Backlog' } }
+      ]
+    },
+    sorts: [{ property: 'Due Date', direction: 'ascending' }]
+  });
+};
+
 // Query this week's inbox log (for weekly digest)
 const queryWeekInboxLog = async () => {
   const { inboxLog } = getDatabaseIds();
@@ -595,6 +614,7 @@ module.exports = {
   queryPeopleWithFollowUps,
   queryOverdueAdmin,
   queryUpcomingAdmin,
+  queryAdminDueWithin,
   queryWeekInboxLog,
   queryAllOpenProjects,
   queryAllOpenAdmin,

@@ -17,11 +17,9 @@ test('computeWeekStats counts categories and tasks', () => {
   assert.strictEqual(st.weekEnding, '2026-10-04'); // Phoenix is UTC-7
 });
 
-test('category keys are lowercased and missing tasksCompleted is tolerated', () => {
+test('category keys are lowercased', () => {
   const st = s.computeWeekStats([item('Admin'), item('admin')], []);
   assert.deepStrictEqual(st.byCategory, { admin: 2 });
-  const out = s.formatTrendSection(week('2026-10-04'), [{ weekEnding: '2026-09-27', captures: 4, byCategory: {} }]);
-  assert.ok(out.includes('not recorded') && !out.includes('NaN') && !out.includes('null'));
 });
 
 test('saveWeekStats upserts and keeps current plus 5 prior weeks', () => {
@@ -40,10 +38,4 @@ test('getHistory excludes the current week; missing file is empty', () => {
   s.saveWeekStats(week('2026-09-27'), f);
   s.saveWeekStats(week('2026-10-04'), f);
   assert.deepStrictEqual(s.getHistory('2026-10-04', f).map(w => w.weekEnding), ['2026-09-27']);
-});
-
-test('formatTrendSection handles no history and with history', () => {
-  assert.ok(s.formatTrendSection(week('2026-10-04'), []).includes('No prior weeks'));
-  const out = s.formatTrendSection(week('2026-10-04', 4), [week('2026-09-27', 2)]);
-  assert.ok(out.includes('(this week)') && out.includes('average: 2.0 captures'));
 });

@@ -119,7 +119,7 @@ const createTask = async ({ title, notes, due }) => {
   const task = {
     title,
     notes,
-    due: due ? new Date(due).toISOString() : date.toISOString()
+    due: due ? (/^\d{4}-\d{2}-\d{2}$/.test(due) ? `${due}T00:00:00.000Z` : new Date(due).toISOString()) : date.toISOString()
   };
 
   return new Promise((resolve, reject) => {
@@ -136,33 +136,32 @@ const createTask = async ({ title, notes, due }) => {
   });
 };
 
-// Create multiple tasks from the Top 3 Actions
-const createDailyTasks = async (actions) => {
-  // Check if too many tasks are already open
-  const openTasks = await listTasks();
-  if (openTasks.length >= MAX_OPEN_TASKS) {
-    console.log(`Skipping task creation: ${openTasks.length} open tasks (max: ${MAX_OPEN_TASKS})`);
+// Create tasks from a plan (src/digests/planner.js). Skips everything when `maxOpen` or more tasks
+// are already open, so an ignored list doesn't keep growing; pass maxOpen: Infinity to always create.
+const createTasksFromPlan = async (plan, { maxOpen = MAX_OPEN_TASKS, openTasks } = {}) => {
+  const open = openTasks || await listTasks();
+  if (open.length >= maxOpen) {
+    console.log(`Skipping task creation: ${open.length} open tasks (max: ${maxOpen})`);
     return [];
   }
 
   const results = [];
 
-  for (const action of actions) {
+  for (const [i, item] of plan.entries()) {
     try {
       const result = await createTask({
-        title: action.title,
-        notes: action.notes || '',
-        due: action.due || null
+        title: item.title,
+        notes: item.notes || '',
+        due: item.due || null
       });
-      results.push({ ...result, sourceId: action.sourceId || null });
-      console.log(`Created task: ${action.title}`);
+      results.push({ ...result, sourceId: item.sourceId || null, kind: item.kind });
+      console.log(`Created task: ${item.title}`);
 
-      // Rate limiting between API calls
-      if (actions.indexOf(action) < actions.length - 1) {
+      if (i < plan.length - 1) {
         await sleep(RATE_LIMIT_MS);
       }
     } catch (error) {
-      console.error(`Failed to create task "${action.title}":`, error.message);
+      console.error(`Failed to create task "${item.title}":`, error.message);
     }
   }
 
@@ -172,7 +171,7 @@ const createDailyTasks = async (actions) => {
 
 module.exports = {
   createTask,
-  createDailyTasks,
+  createTasksFromPlan,
   listTasks,
   listCompletedTasks,
   completeTask,
