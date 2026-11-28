@@ -50,7 +50,7 @@ const main = async () => {
 
   console.log('Second Brain is running!');
   console.log('');
-  console.log('Listening for messages in every channel this Slack app is invited to');
+  console.log('Listening for messages in the channel named by slack.secondbrainChannel');
   console.log('Press Ctrl+C to stop');
 };
 

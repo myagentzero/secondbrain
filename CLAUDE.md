@@ -49,7 +49,9 @@ src/
 │   └── ring.js           # "ring ..." Slack commands: validates words, runs echo-ring locally
 ├── slack/
 │   ├── client.js         # Slack Bolt setup (Socket Mode)
-│   └── handlers.js       # Message handlers (capture, fix, update)
+│   ├── channel.js        # Resolves slack.secondbrainChannel to an ID; handlers ignore every other channel
+│   ├── help.js           # "help" reply text
+│   └── handlers.js       # Message handlers (capture, fix, update, help, ring)
 ├── notion/
 │   ├── client.js         # Notion API client
 │   └── databases.js      # CRUD operations for 4 databases
@@ -85,7 +87,8 @@ training/                 # Export, fine-tune and evaluate the classifier (see t
 ## Core Components
 
 **src/slack/handlers.js** - Message handlers for:
-- Capturing messages from `#secondbrain` channel
+- Capturing messages from the one channel named by `slack.secondbrainChannel` only (`src/slack/channel.js` resolves the name to an ID, needs `channels:read`, and `groups:read` for a private channel). Messages in any other channel or DM the bot is in are ignored, and if the channel can't be resolved nothing is handled. This is what lets the Pi bot and the Echo bot run side by side
+- `help` lists the commands; `ring ...` drives the Echo light ring (both are answered before capture)
 - Correcting each capture first (`correctCapture`: Slack entities decoded, typos fixed, sentence/day/month/"I" capitalised; wording kept). The corrected text is the Inbox Log's Original Text
 - Then stripping filler prefixes, extracting a due date (chrono-node), and classifying with the local model (people/projects/admin, confidence > 0.6). Record fields (name, person, next action, notes) are built by rule in `src/capture/categorize.js`
 - If the local model is unreachable or below 0.6, the capture is logged as Needs Review and the thread asks for a one-word category; nothing falls back to a cloud LLM
@@ -143,7 +146,7 @@ When enabled, the scheduler (node-cron) manages these tasks in America/Phoenix t
 ## Echo Dot (running the bot on the Echo)
 
 - `scripts/openrc/secondbrain` is the init script: `sudo install -m 755 scripts/openrc/secondbrain /etc/init.d/secondbrain`, then `rc-service secondbrain start`. It runs `node src/index.js` from `/srv/secondbrain` as `admin` under supervise-daemon, logs to syslog (`logread | grep secondbrain`), and refuses to start without `credentials.json` and `node_modules`. It is not enabled at boot until `rc-update add secondbrain default`
-- Use a separate Slack app and channel for the Echo while the Pi still runs; both write to the same Notion databases unless the Echo gets its own
+- Use a separate Slack app and channel for the Echo while the Pi still runs. Each bot only handles its own configured channel, so inviting both bots to one channel is still a mistake (both would answer there), but a bot sitting in another channel no longer causes cross-talk. Both write to the same Notion databases unless the Echo gets its own
 - `ring green|red|#rrggbb`, `ring rainbow`, `ring pulse <colour>`, `ring brightness <0-100|auto>`, `ring off` in Slack are intercepted before capture and run `echo-ring` (installed at `/usr/local/bin/echo-ring`, source in `scripts/echo-ring/`) locally, so they only work when the bot runs on the Echo. Arguments are strictly validated and passed without a shell. `echo-ring` drives `biscuit-ring` through its control FIFO as an `fx_ring` animation (layer 0, so volume/voice still show on top); effects live in `/run` and don't survive a reboot, but a fixed brightness does (`/opt/persist`)
 
 ## Notion Database Schema
