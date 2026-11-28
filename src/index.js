@@ -1,18 +1,27 @@
 const { startApp } = require('./slack/client');
 const { setupHandlers } = require('./slack/handlers');
-const { startScheduler } = require('./scheduler');
-const { authorize } = require('./calendar/events');
 const { warmUp: warmUpSpelling } = require('./text/cleanup');
+const { loadConfig } = require('./config');
+
+// The scheduler (daily/weekly planning, digests, maintenance, calendar sync) and the Google
+// Calendar login are off unless credentials.json has "scheduler": { "enabled": true }. Until the
+// Echo replaces the other deployment, running them here would duplicate its Google Tasks, digests
+// and Notion cleanup.
+const schedulerEnabled = () => loadConfig().scheduler?.enabled === true;
 
 const main = async () => {
   console.log('Starting Second Brain...');
 
+  const scheduling = schedulerEnabled();
+
   // Pre-authorize Google Calendar (will prompt if needed)
-  try {
-    await authorize();
-    console.log('Google Calendar authorized');
-  } catch (error) {
-    console.warn('Google Calendar auth failed (calendar events will be skipped):', error.message);
+  if (scheduling) {
+    try {
+      await require('./calendar/events').authorize();
+      console.log('Google Calendar authorized');
+    } catch (error) {
+      console.warn('Google Calendar auth failed (calendar events will be skipped):', error.message);
+    }
   }
 
   // Start Slack bot
@@ -33,11 +42,15 @@ const main = async () => {
   console.log('Message handlers registered');
 
   // Start scheduled tasks
-  startScheduler();
+  if (scheduling) {
+    require('./scheduler').startScheduler();
+  } else {
+    console.log('Scheduler disabled (digests, task planning, maintenance, calendar sync): capture only');
+  }
 
   console.log('Second Brain is running!');
   console.log('');
-  console.log('Listening for messages in #secondbrain channel');
+  console.log('Listening for messages in every channel this Slack app is invited to');
   console.log('Press Ctrl+C to stop');
 };
 

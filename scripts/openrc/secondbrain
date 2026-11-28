@@ -1,0 +1,43 @@
+#!/sbin/openrc-run
+# Second Brain: Slack bot + scheduler, on the Echo Dot (postmarketOS / OpenRC).
+# Install: sudo install -m 755 scripts/openrc/secondbrain /etc/init.d/secondbrain
+
+description="Second Brain Slack capture bot and scheduler"
+
+command=/usr/sbin/node
+command_args="src/index.js"
+command_user="${SECONDBRAIN_USER:-admin:admin}"
+directory="${SECONDBRAIN_DIR:-/srv/secondbrain}"
+
+supervisor="supervise-daemon"
+respawn_delay=10
+respawn_max=5
+respawn_period=1800
+
+# Logs go to syslog like llama-server: logread | grep secondbrain
+output_logger="logger -t secondbrain -p daemon.info"
+error_logger="logger -t secondbrain -p daemon.err"
+
+# Not no_new_privs: the ring commands (echo-ring) call sudo to recreate /run/biscuit-ring/fx and
+# to write the brightness settings.
+
+export NODE_ENV=production
+# The classifier runs on the same machine; the bot is useless without it (captures would all go
+# to Needs Review), and it should stop first on shutdown.
+depend() {
+	need net localmount
+	use llama-server
+	after llama-server chronyd
+}
+
+start_pre() {
+	if [ ! -f "$directory/credentials.json" ]; then
+		eerror "$directory/credentials.json is missing (copy credentials.template.json and fill it in)"
+		return 1
+	fi
+	if [ ! -d "$directory/node_modules" ]; then
+		eerror "$directory/node_modules is missing (run npm install in $directory)"
+		return 1
+	fi
+	checkpath --directory --owner "$command_user" --mode 0755 "$directory/data"
+}

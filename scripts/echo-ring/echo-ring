@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Set the Echo Dot light ring colour. Runs ON the Echo (postmarketOS).
+
+    echo-ring green            solid colour (name or #RRGGBB)
+    echo-ring rainbow          rotating rainbow
+    echo-ring pulse blue       breathing colour
+    echo-ring brightness 40    fixed brightness, 0-100 percent (kept across reboots)
+    echo-ring brightness auto  follow the ambient light sensor again
+    echo-ring off              stop the effect (ring returns to normal behaviour)
+    echo-ring list             colour names
+
+It writes an fx_ring animation for biscuit-ring and plays it through the control FIFO. fx_*
+animations sit on layer 0, so volume and voice activity still show on top, and brightness
+still follows the ambient light sensor.
+"""
+import colorsys
+import os
+import subprocess
+import sys
+
+RUN_DIR = "/run/biscuit-ring"
+FX_DIR = os.path.join(RUN_DIR, "fx")
+FIFO = os.path.join(RUN_DIR, "control")
+NAME = "fx_ring"
+SEGMENTS = 12
+
+COLOURS = {
+    "red": "FF0000", "orange": "FF4000", "yellow": "FFB000", "green": "00FF00",
+    "lime": "80FF00", "teal": "00FF80", "cyan": "00FFFF", "blue": "0000FF",
+    "purple": "8000FF", "violet": "8000FF", "magenta": "FF00FF", "pink": "FF2080",
+    "white": "FFFFFF", "warm": "FF8030",
+}
+
+
+def parse_colour(text):
+    t = text.strip().lower().lstrip("#")
+    if t in COLOURS:
+        return COLOURS[t]
+    if len(t) == 6:
+        int(t, 16)
+        return t.upper()
+    if len(t) == 3:
+        int(t, 16)
+        return "".join(c * 2 for c in t).upper()
+    raise ValueError("unknown colour %r (try: %s)" % (text, ", ".join(sorted(COLOURS))))
+
+
+def scale(hex6, factor):
+    r, g, b = (int(hex6[i:i + 2], 16) for i in (0, 2, 4))
+    return "%02X%02X%02X" % tuple(round(c * factor) for c in (r, g, b))
+
+
+def frame(ms, colours):
+    return "%d:%s" % (ms, ",".join(colours))
+
+
+def solid(hex6):
+    return ["loop", frame(1000, [hex6] * SEGMENTS)]
+
+
+def rainbow():
+    lines = ["loop"]
+    for step in range(SEGMENTS):
+        colours = []
+        for seg in range(SEGMENTS):
+            r, g, b = colorsys.hsv_to_rgb(((seg + step) % SEGMENTS) / SEGMENTS, 1.0, 1.0)
+            colours.append("%02X%02X%02X" % (round(r * 255), round(g * 255), round(b * 255)))
+        lines.append(frame(90, colours))
+    return lines
+
+
+def pulse(hex6):
+    levels = [0.1, 0.2, 0.35, 0.55, 0.8, 1.0, 0.8, 0.55, 0.35, 0.2]
+    return ["loop"] + [frame(70, [scale(hex6, f)] * SEGMENTS) for f in levels]
+
+
+def send(command):
+    # The FIFO is opened O_RDWR by the daemon, so this never blocks on a missing reader
+    # once the service is up; fail loudly if the ring service isn't running.
+    if not os.path.exists(FIFO):
+        sys.exit("biscuit-ring is not running (no %s)" % FIFO)
+    fd = os.open(FIFO, os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        os.write(fd, (command + "\n").encode())
+    finally:
+        os.close(fd)
+
+
+def ensure_fx_dir():
+    if os.path.isdir(FX_DIR) and os.access(FX_DIR, os.W_OK):
+        return
+    # /run is tmpfs, so this is gone after every boot. Recreate it, owned by us.
+    subprocess.check_call(["sudo", "-n", "install", "-d", "-m", "755",
+                           "-o", str(os.getuid()), "-g", str(os.getgid()), FX_DIR])
+
+
+def write_animation(lines):
+    ensure_fx_dir()
+    tmp = os.path.join(FX_DIR, NAME + ".tmp")
+    with open(tmp, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, os.path.join(FX_DIR, NAME + ".animation"))
+
+
+def set_brightness(arg):
+    """'0'-'100' (percent, fixed) or 'auto' (follow the ambient light sensor)."""
+    if arg == "auto":
+        call, label = "c.save_autodim(True)", "auto (ambient light)"
+    else:
+        percent = int(arg)
+        if not 0 <= percent <= 100:
+            raise ValueError("brightness must be 0-100 or auto")
+        call = "c.save_autodim(False); c.save_brightness(%d)" % round(percent * 255 / 100)
+        label = "%d%%" % percent
+    # The settings live on /opt/persist, which only root can write. Going through the ring's own
+    # config module keeps the file format and atomic-write handling in one place.
+    subprocess.check_call(["sudo", "-n", "python3", "-c",
+                           "import sys; sys.path.insert(0, '/usr/bin'); "
+                           "import biscuit_ring_config as c; " + call])
+    return label
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    verb = argv[0].lower()
+    try:
+        if verb == "brightness":
+            if len(argv) != 2:
+                raise ValueError("usage: echo-ring brightness <0-100|auto>")
+            print("ring brightness: " + set_brightness(argv[1].lower().rstrip("%")))
+            return 0
+        if verb == "list":
+            print(", ".join(sorted(COLOURS)) + ", rainbow, pulse <colour>, off")
+            return 0
+        if verb in ("off", "stop", "clear"):
+            send("stop " + NAME)
+            print("ring effect off")
+            return 0
+        if verb == "rainbow":
+            lines, label = rainbow(), "rainbow"
+        elif verb == "pulse":
+            hex6 = parse_colour(argv[1] if len(argv) > 1 else "blue")
+            lines, label = pulse(hex6), "pulse #" + hex6
+        else:
+            hex6 = parse_colour(verb)
+            lines, label = solid(hex6), "#" + hex6
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    write_animation(lines)
+    send("play " + NAME)
+    print("ring: " + label)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

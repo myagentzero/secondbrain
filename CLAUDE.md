@@ -17,6 +17,7 @@ Second Brain is a productivity system that captures thoughts from Slack, classif
 - **Notion**: Integration token and database IDs (4 databases needed)
 - **Google**: OAuth credentials for Calendar & Tasks APIs
 - **Local model**: `localModel.baseUrl` (llama-server, default `http://127.0.0.1:8090`) and optional `timeoutMs`
+- **Scheduler**: `scheduler.enabled` (default `false`). See the Scheduler section
 
 ### First Run
 ```bash
@@ -28,7 +29,7 @@ On first run with Google APIs, follow the OAuth flow to authorize.
 ## Common Commands
 
 ```bash
-npm run brain      # Run main service (Slack bot + scheduler)
+npm run brain      # Run main service (Slack bot; plus the scheduler when scheduler.enabled is true)
 npm run daily      # Run daily task planning manually (creates Google Tasks)
 npm run weekly     # Run weekly task planning manually (creates Google Tasks)
 npm test           # Unit tests (node:test)
@@ -41,9 +42,11 @@ npm run sync -- 1  # Sync calendar 1 day ahead
 
 ```
 src/
-├── index.js              # Main entry point (starts Slack bot + scheduler)
+├── index.js              # Main entry point (starts Slack bot; scheduler only if scheduler.enabled)
 ├── config.js             # Load credentials from credentials.json
-├── scheduler.js          # node-cron task scheduler
+├── scheduler.js          # node-cron task scheduler (loaded only when scheduler.enabled)
+├── echo/
+│   └── ring.js           # "ring ..." Slack commands: validates words, runs echo-ring locally
 ├── slack/
 │   ├── client.js         # Slack Bolt setup (Socket Mode)
 │   └── handlers.js       # Message handlers (capture, fix, update)
@@ -73,6 +76,9 @@ src/
     ├── slackDigest.js    # Rule-based daily/weekly Slack digest text
     ├── format.js         # Notion property readers
     └── maintenance.js    # Cleanup and maintenance tasks
+scripts/
+├── echo-ring/echo-ring   # Python, runs on the Echo: light ring colours, effects, brightness
+└── openrc/secondbrain    # OpenRC init script for running the bot on the Echo
 training/                 # Export, fine-tune and evaluate the classifier (see training/README.md)
 ```
 
@@ -123,7 +129,9 @@ training/                 # Export, fine-tune and evaluate the classifier (see t
 
 ## Scheduler
 
-The scheduler (node-cron) manages these tasks in America/Phoenix timezone:
+**Off by default.** `src/index.js` starts the scheduler, and does the Google Calendar OAuth check, only when `credentials.json` has `"scheduler": { "enabled": true }`. Otherwise the bot is capture-only: Slack capture, the local classifier, Notion filing, `fix:`/`update:` replies and `ring` commands. The scheduler and calendar modules aren't even loaded then, which saves memory on the Echo. This keeps the Echo's bot from duplicating Google Tasks, digests and Notion cleanup while the Raspberry Pi deployment (main branch) still does them. Enable it only once the Pi is retired.
+
+When enabled, the scheduler (node-cron) manages these tasks in America/Phoenix timezone:
 
 - **4:30 AM (every day), 12:05 PM and 4:05 PM (Mon-Fri)**: Daily maintenance (auto-close items whose Google Task was completed)
 - **5:00 AM (Mon-Fri)**: Daily task planning
@@ -131,6 +139,12 @@ The scheduler (node-cron) manages these tasks in America/Phoenix timezone:
 - **7am-3pm (weekdays, hourly)**: Calendar sync (1 day ahead)
 - **4pm, 5pm, 6pm (Mon-Thu)**: Calendar sync (2 days ahead)
 - **4pm (Fridays)**: Calendar sync (4 days ahead, covers weekend)
+
+## Echo Dot (running the bot on the Echo)
+
+- `scripts/openrc/secondbrain` is the init script: `sudo install -m 755 scripts/openrc/secondbrain /etc/init.d/secondbrain`, then `rc-service secondbrain start`. It runs `node src/index.js` from `/srv/secondbrain` as `admin` under supervise-daemon, logs to syslog (`logread | grep secondbrain`), and refuses to start without `credentials.json` and `node_modules`. It is not enabled at boot until `rc-update add secondbrain default`
+- Use a separate Slack app and channel for the Echo while the Pi still runs; both write to the same Notion databases unless the Echo gets its own
+- `ring green|red|#rrggbb`, `ring rainbow`, `ring pulse <colour>`, `ring brightness <0-100|auto>`, `ring off` in Slack are intercepted before capture and run `echo-ring` (installed at `/usr/local/bin/echo-ring`, source in `scripts/echo-ring/`) locally, so they only work when the bot runs on the Echo. Arguments are strictly validated and passed without a shell. `echo-ring` drives `biscuit-ring` through its control FIFO as an `fx_ring` animation (layer 0, so volume/voice still show on top); effects live in `/run` and don't survive a reboot, but a fixed brightness does (`/opt/persist`)
 
 ## Notion Database Schema
 

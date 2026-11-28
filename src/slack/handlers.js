@@ -2,6 +2,7 @@ const { getApp } = require('./client');
 const { categorizeMessage, reclassifyMessage } = require('../capture/categorize');
 const { correctCapture } = require('../text/cleanup');
 const { createChannelFilter } = require('./channel');
+const { parseRingCommand, runRing } = require('../echo/ring');
 const { isHelpCommand, HELP_TEXT } = require('./help');
 const {
   createInboxLogEntry,
@@ -169,6 +170,18 @@ const setupHandlers = () => {
     // "help" lists the commands and is never captured
     if (isHelpCommand(text)) {
       await say({ text: HELP_TEXT, thread_ts: message.ts });
+      return;
+    }
+
+    // "ring green" / "ring rainbow" / "ring off" drive the Echo's light ring and are never captured
+    const ringArgs = parseRingCommand(text);
+    if (ringArgs) {
+      try {
+        await say({ text: `:bulb: ${await runRing(ringArgs)}`, thread_ts: message.ts });
+      } catch (error) {
+        console.error('Echo ring command failed:', error.message);
+        await say({ text: `Ring command failed: ${error.message}`, thread_ts: message.ts });
+      }
       return;
     }
 

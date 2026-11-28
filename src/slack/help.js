@@ -11,6 +11,14 @@ const HELP_TEXT = [
   '• Destination: `People`, `Projects`, `Admin`: refile the capture',
   '• Status: `Backlog`, `Active`, `Blocked`, `Done`: update its status',
   '',
+  '*Echo light ring*',
+  '• `ring <colour>`: solid colour. Names: red, orange, yellow, green, lime, teal, cyan, blue, purple, violet, magenta, pink, white, warm. Or a hex like `ring #ff8800`',
+  '• `ring rainbow`: rotating rainbow',
+  '• `ring pulse <colour>`: breathing colour, e.g. `ring pulse blue`',
+  '• `ring brightness <0-100>`: fixed brightness, e.g. `ring brightness 40`',
+  '• `ring brightness auto`: follow the ambient light sensor',
+  '• `ring off`: stop the effect',
+  '',
   '`help` shows this message.'
 ].join('\n');
 
