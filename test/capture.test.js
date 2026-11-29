@@ -26,6 +26,11 @@ test('projects capture keeps the cleaned text as its next action', async () => {
   assert.strictEqual(r.nextAction, 'Write up the approach for the catalog migration and set up a review');
 });
 
+test('a project keeps a date pulled from the message as its due date', async () => {
+  const r = await categorizeMessage('Launch the new checkout flow by 12/15/2026', { now: NOW, classify: answer('projects') });
+  assert.strictEqual(r.dueDate, '2026-12-15');
+});
+
 test('an unreachable model sends the capture to Needs Review', async () => {
   const r = await categorizeMessage('Something to do', { now: NOW, classify: async () => null });
   assert.strictEqual(r.destination, 'needs_review');

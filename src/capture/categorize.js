@@ -67,7 +67,7 @@ const buildRecord = (destination, cleaned, original, due) => {
       };
     }
     case 'projects':
-      return { name: title, nextAction: cleaned, notes: original !== cleaned ? original : null, tags: [] };
+      return { name: title, nextAction: cleaned, dueDate: due?.date || null, notes: original !== cleaned ? original : null, tags: [] };
     case 'admin':
     default:
       return { name: title, notes: detail, dueDate: due?.date || null };
