@@ -37,9 +37,9 @@ const categorizeMessage = async (text, due = null) => {
   return withParsedDueDate(parseCategorizationResponse(aiResponse), due);
 };
 
-// Fill in the parsed due date when the model left it out. Only admin records have a Due Date.
+// Fill in the parsed due date when the model left it out. Only admin and projects records have a Due Date.
 const withParsedDueDate = (result, due) =>
-  due?.date && !result.dueDate && result.destination === 'admin' ? { ...result, dueDate: due.date } : result;
+  due?.date && !result.dueDate && ['admin', 'projects'].includes(result.destination) ? { ...result, dueDate: due.date } : result;
 
 const parseCategorizationResponse = (response) => {
   // Remove markdown code blocks if present

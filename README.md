@@ -238,6 +238,7 @@ The digest system integrates with Google Tasks to provide better context:
 - Name (title)
 - Status (select: Backlog/Active/Blocked/Done)
 - Next Action (text)
+- Due Date (date)
 - Notes (text)
 - Tags (multi-select)
 - Last Touched (date)

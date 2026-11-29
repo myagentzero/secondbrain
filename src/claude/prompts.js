@@ -28,14 +28,14 @@ const userVars = (userName) => {
 
 const STATUS_RULES = `- Status: every new record starts as "Backlog". A record only becomes "Active" later, when the daily digest adds it to the Google Task list, so never output "Active". Use "Blocked" or "Done" only when the message clearly says so; people may also be "Needs Review".
 - "next_action" must be specific and executable. Bad: "Work on website". Good: "Email Sarah to confirm deadline".
-- Resolve relative dates ("tomorrow", "Friday") against today's date and format as YYYY-MM-DD. "due_date" must be a future date; otherwise null.
+- Resolve relative dates ("tomorrow", "Friday") against today's date and format as YYYY-MM-DD. "due_date" must be a future date; otherwise null. Projects can have a due date further out (weeks or months) than admin tasks.
 - <due_date> below, when present, was parsed from the message by a date parser. Use it as "due_date" unless the message clearly means a different day (e.g. the parsed phrase is a meeting date, not the deadline).
 - Use [] for tags when none clearly apply.`;
 
 // Record schemas shared by categorization and reclassification. "confidence"
 // is added by the categorization prompt only.
 const RECORD_SCHEMAS = `people:   {"name", "status", "context" (how you know them / their role), "follow_ups", "tags": []}
-projects: {"name", "status", "next_action", "notes", "tags": []}
+projects: {"name", "status", "next_action", "due_date" (YYYY-MM-DD or null), "notes", "tags": []}
 admin:    {"name", "status", "due_date" (YYYY-MM-DD or null), "notes" (context and details to follow up on)}`;
 
 const CATEGORIZATION_PROMPT = `Categorize the captured message below and extract its fields.
@@ -48,8 +48,8 @@ Today is {{TODAY}} ({{DAY_OF_WEEK}}).
 
 # Categories
 - "people": information about a person, a relationship update, something someone said.
-- "projects": ongoing work with multiple steps or no clear end date.
-- "admin": a one-off errand or task, meeting/event prep, anything with a due date, or a reminder. A one-off task stays admin even when it involves another person ("finalize the agenda with Dan on Monday", "complete pre-work for the offsite by 7/27").
+- "projects": ongoing work with multiple steps. A project may have a due date, but it is usually further out than an admin task (weeks or months, e.g. "launch the new checkout by 3/15").
+- "admin": a one-off errand or task, meeting/event prep, a near-term deadline, or a reminder. A one-off task stays admin even when it involves another person ("finalize the agenda with Dan on Monday", "complete pre-work for the offsite by 7/27").
 
 Ticket heuristic: a Jira ticket (or "ticket(s)" in a Jira-like engineering context) defaults to "projects" because it implies ongoing multi-step work. A ServiceNow ticket defaults to "admin" because it is usually a one-off request.
 

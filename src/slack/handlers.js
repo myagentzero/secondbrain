@@ -98,6 +98,7 @@ const createDestinationEntry = async (destination, data) => {
         name: data.name,
         status: data.status,
         nextAction: data.nextAction,
+        dueDate: data.dueDate,
         notes: data.notes,
         tags: data.tags
       });

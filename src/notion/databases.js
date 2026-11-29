@@ -72,13 +72,16 @@ const toDateString = (date) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };
 
-// One week out from today's Phoenix date, at local midnight
-const getDefaultAdminDueDate = () => {
+// `days` after today's Phoenix date, at local midnight
+const getDefaultDueDate = (days) => {
   const d = new Date(`${getMSTDate().split('T')[0]}T00:00:00`);
-  d.setDate(d.getDate() + 7);
+  d.setDate(d.getDate() + days);
 
   return moveWeekendToMonday(d);
 };
+
+const getDefaultAdminDueDate = () => getDefaultDueDate(7);
+const getDefaultProjectDueDate = () => getDefaultDueDate(14);
 
 // Create entry in Inbox Log
 const createInboxLogEntry = async ({
@@ -213,7 +216,7 @@ const updatePersonFromCapture = async (existing, { context, followUps, tags }) =
 };
 
 // Create Projects entry
-const createProjectsEntry = async ({ name, status, nextAction, notes, tags }) => {
+const createProjectsEntry = async ({ name, status, nextAction, dueDate, notes, tags }) => {
   const { projects } = getDatabaseIds();
 
   const properties = {
@@ -225,6 +228,8 @@ const createProjectsEntry = async ({ name, status, nextAction, notes, tags }) =>
   if (nextAction) {
     properties['Next Action'] = { rich_text: rt(nextAction) };
   }
+  const effectiveDueDate = formatDateForNotion(dueDate) || getDefaultProjectDueDate();
+  properties['Due Date'] = { date: { start: toDateString(effectiveDueDate) } };
   if (notes) {
     properties['Notes'] = { rich_text: rt(notes) };
   }

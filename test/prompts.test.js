@@ -105,11 +105,12 @@ test('the parsed due date is passed to the categorization and reclassification p
   assert.ok(!none.includes('<due_date phrase=') && !none.includes('{{DUE_DATE}}'));
 });
 
-test('a parsed due date fills in an admin record the model left undated, and nothing else', () => {
+test('a parsed due date fills in an admin or project record the model left undated, and nothing else', () => {
   const { withParsedDueDate } = require('../src/claude/categorize');
   const due = { date: '2026-09-04' };
   assert.strictEqual(withParsedDueDate({ destination: 'admin', dueDate: null }, due).dueDate, '2026-09-04');
   assert.strictEqual(withParsedDueDate({ destination: 'admin', dueDate: '2026-09-01' }, due).dueDate, '2026-09-01');
-  assert.strictEqual(withParsedDueDate({ destination: 'projects', dueDate: null }, due).dueDate, null);
+  assert.strictEqual(withParsedDueDate({ destination: 'projects', dueDate: null }, due).dueDate, '2026-09-04');
+  assert.strictEqual(withParsedDueDate({ destination: 'people', dueDate: null }, due).dueDate, null);
   assert.strictEqual(withParsedDueDate({ destination: 'admin', dueDate: null }, null).dueDate, null);
 });
