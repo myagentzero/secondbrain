@@ -3,6 +3,7 @@ const { categorizeMessage, reclassifyMessage } = require('../capture/categorize'
 const { correctCapture } = require('../text/cleanup');
 const { createChannelFilter } = require('./channel');
 const { parseRingCommand, runRing } = require('../echo/ring');
+const { parseAlarmCommand, handleAlarmCommand } = require('../echo/alarm');
 const { isHelpCommand, HELP_TEXT } = require('./help');
 const {
   createInboxLogEntry,
@@ -181,6 +182,19 @@ const setupHandlers = () => {
       } catch (error) {
         console.error('Echo ring command failed:', error.message);
         await say({ text: `Ring command failed: ${error.message}`, thread_ts: message.ts });
+      }
+      return;
+    }
+
+    // "alarm 6:30" / "alarms" / "alarm cancel" / "alarm stop" drive the Echo's alarm clock and are never captured
+    const alarmCommand = parseAlarmCommand(text);
+    if (alarmCommand) {
+      try {
+        const reply = handleAlarmCommand(alarmCommand, { channel: message.channel, threadTs: message.ts });
+        await say({ text: `:alarm_clock: ${reply}`, thread_ts: message.ts });
+      } catch (error) {
+        console.error('Alarm command failed:', error.message);
+        await say({ text: `Alarm command failed: ${error.message}`, thread_ts: message.ts });
       }
       return;
     }

@@ -1,6 +1,5 @@
 const { startApp } = require('./slack/client');
 const { setupHandlers } = require('./slack/handlers');
-const { warmUp: warmUpSpelling } = require('./text/cleanup');
 const { loadConfig } = require('./config');
 
 // The scheduler (daily/weekly planning, digests, maintenance, calendar sync) and the Google
@@ -28,18 +27,11 @@ const main = async () => {
   await startApp();
   console.log('Slack bot started');
 
-  // Load the spelling dictionary before captures arrive (a second or two on a Pi)
-  try {
-    const started = Date.now();
-    warmUpSpelling();
-    console.log(`Spelling dictionary loaded in ${Date.now() - started}ms`);
-  } catch (error) {
-    console.warn('Spelling dictionary failed to load (captures are saved as typed):', error.message);
-  }
-
   // Setup message handlers
   setupHandlers();
   console.log('Message handlers registered');
+
+  require('./echo/alarm').restoreAlarms();
 
   // Start scheduled tasks
   if (scheduling) {

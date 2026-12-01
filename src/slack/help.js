@@ -19,6 +19,13 @@ const HELP_TEXT = [
   '• `ring brightness auto`: follow the ambient light sensor',
   '• `ring off`: stop the effect',
   '',
+  '*Echo alarm clock*',
+  '• `alarm <time>`: wake-up alarm at the next time it reads on the clock (Phoenix), e.g. `alarm 6:30`, `alarm 6:30pm` or `alarm 18:30`',
+  '• `alarms`: list pending alarms',
+  '• `alarm cancel`: cancel all pending alarms',
+  '• `alarm stop`: silence an alarm that is ringing (or short-press the Echo Action button)',
+  '• `alarm snooze`: snooze for 9 minutes (or hold the Echo Action button for 1s)',
+  '',
   '`help` shows this message.'
 ].join('\n');
 
