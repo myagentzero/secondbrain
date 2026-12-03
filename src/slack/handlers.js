@@ -160,17 +160,12 @@ const setupHandlers = () => {
     const text = message.text || '';
     const lowerText = text.toLowerCase().trim();
 
-    if (message.thread_ts && message.thread_ts !== message.ts) {
-      const words = lowerText.split(/\s+/);
-      if (words.length === 1) {
-        await handleCorrection(message, say);
-      }
-      return;
-    }
+    // Commands work at the top level and inside a thread, and answer in the thread they were sent from
+    const replyThreadTs = message.thread_ts || message.ts;
 
     // "help" lists the commands and is never captured
     if (isHelpCommand(text)) {
-      await say({ text: HELP_TEXT, thread_ts: message.ts });
+      await say({ text: HELP_TEXT, thread_ts: replyThreadTs });
       return;
     }
 
@@ -178,10 +173,10 @@ const setupHandlers = () => {
     const ringArgs = parseRingCommand(text);
     if (ringArgs) {
       try {
-        await say({ text: `:bulb: ${await runRing(ringArgs)}`, thread_ts: message.ts });
+        await say({ text: `:bulb: ${await runRing(ringArgs)}`, thread_ts: replyThreadTs });
       } catch (error) {
         console.error('Echo ring command failed:', error.message);
-        await say({ text: `Ring command failed: ${error.message}`, thread_ts: message.ts });
+        await say({ text: `Ring command failed: ${error.message}`, thread_ts: replyThreadTs });
       }
       return;
     }
@@ -190,11 +185,19 @@ const setupHandlers = () => {
     const alarmCommand = parseAlarmCommand(text);
     if (alarmCommand) {
       try {
-        const reply = handleAlarmCommand(alarmCommand, { channel: message.channel, threadTs: message.ts });
-        await say({ text: `:alarm_clock: ${reply}`, thread_ts: message.ts });
+        const reply = handleAlarmCommand(alarmCommand, { channel: message.channel, threadTs: replyThreadTs });
+        await say({ text: `:alarm_clock: ${reply}`, thread_ts: replyThreadTs });
       } catch (error) {
         console.error('Alarm command failed:', error.message);
-        await say({ text: `Alarm command failed: ${error.message}`, thread_ts: message.ts });
+        await say({ text: `Alarm command failed: ${error.message}`, thread_ts: replyThreadTs });
+      }
+      return;
+    }
+
+    // Any other one-word reply in a thread is a correction to the capture; longer replies are ignored
+    if (message.thread_ts && message.thread_ts !== message.ts) {
+      if (lowerText.split(/\s+/).length === 1) {
+        await handleCorrection(message, say);
       }
       return;
     }
