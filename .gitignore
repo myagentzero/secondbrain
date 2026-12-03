@@ -118,3 +118,6 @@ training/venv/
 training/ckpt-*/
 training/*.gguf
 training/llama.cpp/
+
+# macOS
+.DS_Store

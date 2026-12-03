@@ -3,7 +3,6 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { getApp } = require('../slack/client');
-const { phoenixDate } = require('../time');
 
 // Slack and physical button control for the Echo's alarm clock.
 // Slack commands: "alarm 6:30", "alarm 6:30pm", "alarms", "alarm cancel", "alarm stop", "alarm snooze".
@@ -11,16 +10,14 @@ const { phoenixDate } = require('../time');
 //   - Short press (< 1s): turn off alarm
 //   - Long press (>= 1s): snooze alarm for 9 minutes
 // Alarms are saved to data/alarms.json so they survive a restart; the tone is played by
-// scripts/echo-alarm/echo-alarm, installed on the Echo as /usr/local/bin/echo-alarm.
+// scripts/echo-alarm/echo-alarm, installed on the Echo as /usr/local/bin/echo-alarm and run through
+// sudo (PipeWire's socket is root-only). Times are the device's local clock (its timezone setting).
 
 const STORE_PATH = path.join(__dirname, '..', '..', 'data', 'alarms.json');
 const PLAY_SECONDS = 180;
 const TIMEOUT_MS = (PLAY_SECONDS + 10) * 1000;
 const MISSED_GRACE_MS = 10 * 60 * 1000;
 const SNOOZE_MS = 9 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
-// America/Phoenix is UTC-7 all year (no DST), so a Phoenix wall-clock time is a fixed offset from UTC
-const PHOENIX_UTC_OFFSET_MS = 7 * 60 * 60 * 1000;
 
 // "alarm 6:30" -> { hour: 6, minute: 30 }. No am/pm means 24-hour time, so "alarm 18:30" works too.
 const parseClock = (text) => {
@@ -62,16 +59,11 @@ const formatWait = (ms) => {
   return hours ? `${hours}h ${pad(minutes % 60)}m` : `${minutes}m`;
 };
 
-// The Phoenix wall-clock time on the given Phoenix date (YYYY-MM-DD), as an instant
-const phoenixInstant = (dateStr, hour, minute) => {
-  const [y, mo, d] = dateStr.split('-').map(Number);
-  return new Date(Date.UTC(y, mo - 1, d, hour, minute) + PHOENIX_UTC_OFFSET_MS);
-};
-
-// The next time the clock reads hour:minute in Phoenix: today if still ahead, otherwise tomorrow
+// The next time the device's clock reads hour:minute: today if still ahead, otherwise tomorrow
 const nextAlarmInstant = (hour, minute, now = new Date()) => {
-  const today = phoenixInstant(phoenixDate(now), hour, minute);
-  return today > now ? today : new Date(today.getTime() + DAY_MS);
+  const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute);
+  if (at <= now) at.setDate(at.getDate() + 1);
+  return at;
 };
 
 const timers = new Map();
@@ -107,7 +99,7 @@ const notifySlack = async (channel, threadTs, text) => {
 };
 
 const playTone = (alarm) => {
-  const child = execFile('echo-alarm', ['play', '--seconds', String(PLAY_SECONDS)], { timeout: TIMEOUT_MS }, (error) => {
+  const child = execFile('sudo', ['-n', 'echo-alarm', 'play', '--seconds', String(PLAY_SECONDS)], { timeout: TIMEOUT_MS }, (error) => {
     playing.delete(child);
     if (currentRingingAlarm === alarm) {
       currentRingingAlarm = null;
@@ -123,7 +115,8 @@ const playTone = (alarm) => {
       snoozeAlarm(alarm);
       notifySlack(alarm.channel, alarm.threadTs, ':zzz: Alarm snoozed for 9 minutes with Echo Action button.');
     } else if (error && error.signal !== 'SIGTERM') {
-      console.error('Alarm tone exited:', error.message);
+      console.error('Alarm tone failed:', error.message);
+      notifySlack(alarm.channel, alarm.threadTs, `:warning: The alarm is ringing but the Echo could not play the tone: ${String(error.message).trim().split('\n').slice(-3).join(' | ')}`);
     }
   });
   playing.add(child);
@@ -131,11 +124,8 @@ const playTone = (alarm) => {
 
 const snoozeAlarm = (alarm) => {
   const snoozeAt = new Date(Date.now() + SNOOZE_MS);
-  const p = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Phoenix', hourCycle: 'h23', hour: 'numeric', minute: 'numeric'
-  }).formatToParts(snoozeAt);
-  const hour = Number(p.find(x => x.type === 'hour').value);
-  const minute = Number(p.find(x => x.type === 'minute').value);
+  const hour = snoozeAt.getHours();
+  const minute = snoozeAt.getMinutes();
 
   const snoozed = {
     id: crypto.randomUUID().slice(0, 8),

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { parseAlarmCommand, nextAlarmInstant, formatClock } = require('../src/echo/alarm');
 
-test('alarm times parse to Phoenix hour and minute', () => {
+test('alarm times parse to hour and minute', () => {
   assert.deepStrictEqual(parseAlarmCommand('alarm 6:30'), { action: 'set', hour: 6, minute: 30 });
   assert.deepStrictEqual(parseAlarmCommand('  Alarm 6:30 PM '), { action: 'set', hour: 18, minute: 30 });
   assert.deepStrictEqual(parseAlarmCommand('alarm 7am'), { action: 'set', hour: 7, minute: 0 });
@@ -30,11 +30,11 @@ test('anything else is left for capture', () => {
   assert.strictEqual(parseAlarmCommand('call the alarm 6'), null);
 });
 
-test('the next alarm is today if still ahead in Phoenix, otherwise tomorrow', () => {
-  // 12:00 UTC is 05:00 in Phoenix (UTC-7, no DST)
-  assert.strictEqual(nextAlarmInstant(6, 30, new Date('2026-11-30T12:00:00Z')).toISOString(), '2026-11-30T13:30:00.000Z');
-  // 14:00 UTC is 07:00 in Phoenix, so 6:30 has passed and the alarm is tomorrow
-  assert.strictEqual(nextAlarmInstant(6, 30, new Date('2026-11-30T14:00:00Z')).toISOString(), '2026-12-01T13:30:00.000Z');
+test('the next alarm is today if still ahead on the device clock, otherwise tomorrow', () => {
+  const at = (day, hour, minute) => new Date(2026, 10, day, hour, minute);
+  assert.strictEqual(nextAlarmInstant(6, 30, at(30, 5, 0)).getTime(), at(30, 6, 30).getTime());
+  assert.strictEqual(nextAlarmInstant(6, 30, at(30, 7, 0)).getTime(), at(31, 6, 30).getTime());
+  assert.strictEqual(nextAlarmInstant(6, 30, at(30, 6, 30)).getTime(), at(31, 6, 30).getTime());
 });
 
 test('alarm times are shown in 12-hour form', () => {

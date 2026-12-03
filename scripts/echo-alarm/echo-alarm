@@ -176,13 +176,21 @@ def play(seconds):
         try:
             while time.monotonic() < deadline and not stop_event.is_set():
                 player = subprocess.Popen(cmd, env=play_env)
+                interrupted = False
                 while player.poll() is None:
                     if stop_event.is_set() or time.monotonic() >= deadline:
+                        interrupted = True
                         player.terminate()
                         player.wait()
                         break
                     time.sleep(0.05)
+                failed = not interrupted and player.returncode != 0
+                code = player.returncode
                 player = None
+                if failed:
+                    print("%s failed with exit status %s" % (cmd[0], code), file=sys.stderr)
+                    stop_event.set()
+                    return 1
                 # Small pause between loops if needed
                 time.sleep(0.1)
         finally:

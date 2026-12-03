@@ -20,7 +20,7 @@ const HELP_TEXT = [
   '• `ring off`: stop the effect',
   '',
   '*Echo alarm clock*',
-  '• `alarm <time>`: wake-up alarm at the next time it reads on the clock (Phoenix), e.g. `alarm 6:30`, `alarm 6:30pm` or `alarm 18:30`',
+  '• `alarm <time>`: wake-up alarm at the next time it reads on the clock (the Echo clock), e.g. `alarm 6:30`, `alarm 6:30pm` or `alarm 18:30`',
   '• `alarms`: list pending alarms',
   '• `alarm cancel`: cancel all pending alarms',
   '• `alarm stop`: silence an alarm that is ringing (or short-press the Echo Action button)',
